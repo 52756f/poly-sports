@@ -133,3 +133,6 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
 ## Wetter-Scalper tab (ScalperV2, 2026-12-04)
 - Separate project **/root/scalperv2** (see its CLAUDE.md): weather scalper V2, own service `scalperv2-worker`, tables `sv2_*` in the same DB. Paper mode, no order code. When LIVE it uses the same wallet as poly-sports (user decision).
 - Dashboard tab **Wetter-Scalper** (`#scalper`): `GET /api/scalper` reads `sv2_status`, `sv2_decisions`, `sv2_positions`, `sv2_collapses` (read-only). Screenshot list in `dashboard/test/hub-screens.mjs` includes `scalper`.
+
+## Git
+- Private repo `git@github.com:52756f/poly-sports.git` (branch main, since 2026-12-04). `.gitignore` excludes `.env*` (secrets), `node_modules`, logs. The DB is not in git.
