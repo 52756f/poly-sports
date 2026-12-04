@@ -52,7 +52,7 @@ const LEAGUE_NAMES = {
   ukr1: 'Premier Liga UA', rus: 'Premier Liga RU', spl: 'Saudi Pro League', jap: 'J1 League', ja2: 'J2 League', kor: 'K League 1', chn: 'Super League CN',
   ind: 'Indian Super League', isp: 'Indian Super League', aus1: 'A-League', mls: 'MLS', lmx: 'Liga MX', bra: 'Brasileirão', bra2: 'Série B', arg: 'Liga Argentina',
   ucl: 'Champions League', uel: 'Europa League', uecl: 'Conference League', aut: 'Bundesliga AT', itsb: 'Serie B', pt2: 'Liga Portugal 2',
-  wsl: 'WSL (Frauen)', nwsl: 'NWSL (Frauen)', uwcl: 'Champions League Frauen',
+  wsl: 'WSL (Frauen)', nwsl: 'NWSL (Frauen)', uwcl: 'Champions League Frauen', wwcquefa: 'WM-Quali UEFA (Frauen)',
 };
 export const leagueName = slug => { const p = String(slug).split('-')[0]; return LEAGUE_NAMES[p] ?? p.toUpperCase(); };
 

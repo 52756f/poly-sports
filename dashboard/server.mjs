@@ -168,6 +168,9 @@ async function lastRequest(job) {
   return r ? { ...r, requested_at: isoOrNull(r.requested_at), started_at: isoOrNull(r.started_at), finished_at: isoOrNull(r.finished_at) } : null;
 }
 
+// Women's football leagues: league name with "Frauen" or a women's league code (wwcquefa, wsl, nwsl, uwcl).
+const WOMEN = /Frauen|^(WWC|WSL|NWSL|UWCL)/i;
+
 async function signalRows(tail) {
   const rows = await db`SELECT * FROM ps_signals ${tail}`;
   return rows.map(r => ({
@@ -272,6 +275,8 @@ const api = {
       ['A (Favorit)', r => r.strategy === 'A' || r.strategy === 'A+B'],
       [sport === 'tennis' ? 'B (Rangliste)' : 'B (Buchmacher)', r => r.strategy === 'B' || r.strategy === 'A+B'],
       ['nur A', r => r.strategy === 'A'], ['nur B', r => r.strategy === 'B'], ['A+B', r => r.strategy === 'A+B'],
+      // Women's football did best in the past real trades (user, 2026-12-04): own rows (league name with "Frauen" or a women's league code).
+      ...(sport === 'football' ? [['Frauen', r => WOMEN.test(r.tier ?? '')], ['Männer', r => !WOMEN.test(r.tier ?? '')]] : []),
       ...tiers.map(t => [`${sport === 'tennis' ? 'Tour' : 'Liga'} ${String(t).toUpperCase()}`, r => r.tier === t]),
     ];
     const stats = groups.map(([label, f]) => {
@@ -286,7 +291,7 @@ const api = {
         hit: wins + losses ? wins / (wins + losses) : null,
         avg_price: done.length ? done.reduce((a, r) => a + N(r.pm_price), 0) / done.length : null,
         pnl: done.length ? pnl : null, roi: stake ? pnl / stake : null };
-    }).filter(s => s.signals > 0 || s.label.startsWith('A (') || s.label.startsWith('B ('));
+    }).filter(s => s.signals > 0 || s.label.startsWith('A (') || s.label.startsWith('B (') || s.label === 'Frauen');
     // Running evaluation: cumulative paper P&L in order of the match start (all / A / B), plus the decided signals.
     const pnlOf = r => { const p = N(r.pm_price); return r.result === 'win' ? SH * (1 - p) : r.result === 'loss' ? -SH * p : SH * (0.5 - p); };
     const done = rows.filter(r => r.result).sort((a, b) => a.start_time - b.start_time);
