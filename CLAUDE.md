@@ -106,6 +106,7 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
 - Rankings: uploaded weekly (Tuesdays) as PDF on the dashboard Status page (ATP `singles_entry_numerical.pdf`, WTA `Singles_Numeric.pdf`) → `lib/rankings.mjs` (pdftotext via stdin, port of parse_rankings_pdf.pl) → `ps_tennis_rankings` (+ `ps_ranking_uploads`). Names matched with `lib/names.mjs` `nameKey`. ITF players are matched if they have ATP/WTA ranks. Dashboard write actions: this upload and the USDC.e → pUSD request button (nothing else). The old `tennis_players` table is stale (July).
 - Job `signals-resolve` (every 30 min): for signals from 1 h after start up to 14 days, reads the CLOB market; sets `result` (win/loss/void for the pick) and `winner` (also for SKIP rows). Migration 004.
 - Evaluation: `GET /api/signals/stats?sport=tennis` → Tennis tab "Auswertung im Papiermodus": per strategy (A incl. A+B, B incl. A+B, only A/B, A+B, per tour) signals, resolved, hit rate vs. Ø price, paper PnL with 5 shares per signal (void = refund 0.50), ROI.
+- Running evaluation (2026-12-04, Tennis + Fußball tabs): same endpoint also returns `timeline` (cumulative paper PnL in match-start order: all / A / B → line chart), `decided` (all resolved BUY signals → table "Entschiedene Kaufsignale") and counts `pending` (started, no result yet) / `upcoming`.
 - Next: LIVE ordering with limits (only after enough paper results and user approval); football scanner.
 
 ## Football scanner (built 2026-12-04, paper mode)

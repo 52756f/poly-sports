@@ -262,7 +262,8 @@ const api = {
   // Paper-mode evaluation: every BUY signal as if 5 shares were bought at pm_price.
   'GET /api/signals/stats': async (req, url) => {
     const sport = url.searchParams.get('sport') || 'tennis';
-    const rows = await db`SELECT strategy, tier, pm_price, result FROM ps_signals WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
+    const rows = await db`SELECT strategy, tier, pm_price, result, resolved_at, start_time, match, pick FROM ps_signals
+      WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
     const tiers = sport === 'tennis' ? ['atp', 'wta', 'itf']
       : Object.entries(rows.reduce((a, r) => (a[r.tier] = (a[r.tier] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
     const SH = 5;
@@ -286,7 +287,21 @@ const api = {
         avg_price: done.length ? done.reduce((a, r) => a + N(r.pm_price), 0) / done.length : null,
         pnl: done.length ? pnl : null, roi: stake ? pnl / stake : null };
     }).filter(s => s.signals > 0 || s.label.startsWith('A (') || s.label.startsWith('B ('));
-    return { shares: SH, stats };
+    // Running evaluation: cumulative paper P&L in order of the match start (all / A / B), plus the decided signals.
+    const pnlOf = r => { const p = N(r.pm_price); return r.result === 'win' ? SH * (1 - p) : r.result === 'loss' ? -SH * p : SH * (0.5 - p); };
+    const done = rows.filter(r => r.result).sort((a, b) => a.start_time - b.start_time);
+    let all = 0, a = 0, b = 0;
+    const timeline = done.map(r => {
+      const x = pnlOf(r); all += x;
+      if (r.strategy === 'A' || r.strategy === 'A+B') a += x;
+      if (r.strategy === 'B' || r.strategy === 'A+B') b += x;
+      return { t: isoOrNull(r.start_time), all: +all.toFixed(2), a: +a.toFixed(2), b: +b.toFixed(2) };
+    });
+    const decided = done.slice().reverse().map(r => ({ start: isoOrNull(r.start_time), match: r.match, pick: r.pick, strategy: r.strategy,
+      tier: r.tier, pm_price: N(r.pm_price), result: r.result, pnl: +pnlOf(r).toFixed(2) }));
+    const pending = rows.filter(r => !r.result && r.start_time < new Date()).length;
+    const upcoming = rows.filter(r => !r.result && r.start_time >= new Date()).length;
+    return { shares: SH, stats, timeline, decided, pending, upcoming };
   },
 
   'GET /api/signals': async (req, url) => {

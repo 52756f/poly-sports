@@ -554,7 +554,44 @@ async function renderSignalStats(sport) {
         <td class="td text-right num">${fmt.price(x.avg_price)}</td>
         <td class="td text-right num ${tone(x.pnl)}">${fmt.signedUsd(x.pnl)}</td>
         <td class="td text-right num ${tone(x.roi)}">${fmt.signedPct(x.roi)}</td></tr>`).join('')}</tbody>
-    </table></div></div>`;
+    </table></div></div>
+    <div class="card p-6 mt-4 md:mt-6">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-semibold">Laufende Auswertung: Papier-Gewinn kumuliert</h2>
+        <span class="text-xs text-muted">${fmt.num(st.decided.length)} entschieden · ${fmt.num(st.pending)} gestartet, Ergebnis ausstehend · ${fmt.num(st.upcoming)} noch nicht gestartet</span>
+      </div>
+      <div class="flex gap-4 text-xs text-muted mt-2">
+        <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-1)"></span> alle</span>
+        <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-2)"></span> A (Favorit)</span>
+        <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-3)"></span> B (${sport === 'tennis' ? 'Rangliste' : 'Buchmacher'})</span>
+      </div>
+      <div id="${sport}-pnl-chart" class="mt-4 h-64"></div>
+    </div>
+    <div id="${sport}-decided" class="mt-4 md:mt-6"></div>`;
+  const tl = st.timeline;
+  renderChart(`${sport}-pnl-chart`, tl.length ? () => ({
+    type: 'line',
+    data: { labels: tl.map(x => fmt.dt(x.t)), datasets: [
+      { label: 'alle', data: tl.map(x => x.all), borderColor: cssVar('--chart-1'), tension: 0.2, pointRadius: tl.length > 40 ? 0 : 2 },
+      { label: 'A', data: tl.map(x => x.a), borderColor: cssVar('--chart-2'), tension: 0.2, pointRadius: 0 },
+      { label: 'B', data: tl.map(x => x.b), borderColor: cssVar('--chart-3'), tension: 0.2, pointRadius: 0 },
+    ] },
+    options: { plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), callbacks: { label: c => `${c.dataset.label}: ${fmt.signedUsd(c.parsed.y)}` } } } },
+  }) : null, ['line-chart', 'Noch nichts entschieden', 'Sobald die ersten Kaufsignale entschieden sind, erscheint hier der Verlauf.']);
+  const res = r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren') : badge('badge-neutral', 'abgesagt');
+  dataTable(`${sport}-decided`, {
+    title: 'Entschiedene Kaufsignale', rows: st.decided, defaultSort: 'start', defaultDir: -1,
+    columns: [
+      { key: 'start', label: 'Start', render: r => fmt.dt(r.start), sortValue: r => r.start },
+      { key: 'match', label: 'Spiel', wrap: true },
+      { key: 'pick', label: 'Kauf' },
+      { key: 'strategy', label: 'Strategie' },
+      { key: 'pm_price', label: 'Preis', align: 'right', render: r => fmt.price(r.pm_price) },
+      { key: 'result', label: 'Ergebnis', render: res },
+      { key: 'pnl', label: `Gewinn (${st.shares} Sh.)`, align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
+    ],
+    empty: ['hourglass', 'Noch nichts entschieden', 'Ergebnisse werden alle 30 Minuten ab 1 Stunde nach Spielbeginn abgeholt.'],
+  });
 }
 
 // ── USDC.e → pUSD (on demand; the worker runs it, the dashboard only queues and shows the log) ──
