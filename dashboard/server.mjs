@@ -316,12 +316,12 @@ const api = {
   'GET /api/scalper': async () => {
     const [st] = await db`SELECT instance, updated_at, status FROM sv2_status WHERE instance = 'beijing-shanghai'`;
     const num = v => v == null ? null : Number(v);
-    const decisions = (await db`SELECT city, ymd, decision, reason, leader_temp, leader_ask, metar_phase, detail, first_at, last_at, n
-      FROM sv2_decisions WHERE instance = 'beijing-shanghai' ORDER BY last_at DESC LIMIT 200`).map(r => ({ ...r, leader_ask: num(r.leader_ask) }));
+    const decisions = (await db`SELECT city, ymd, decision, reason, leader_temp, leader_ask, metar_phase, detail, first_at, last_at, n, nowcast_p
+      FROM sv2_decisions WHERE instance = 'beijing-shanghai' ORDER BY last_at DESC LIMIT 200`).map(r => ({ ...r, leader_ask: num(r.leader_ask), nowcast_p: num(r.nowcast_p) }));
     const positions = (await db`SELECT id, dry_run, city, ymd, temp_label, entry_price, shares, cost, opened_at, metar_phase, min_from_obs,
-        status, exit_price, exit_at, result, winner_label, resolved_at, pnl
+        status, exit_price, exit_at, exit_reason, result, winner_label, resolved_at, pnl, nowcast_p
       FROM sv2_positions WHERE instance = 'beijing-shanghai' ORDER BY opened_at DESC LIMIT 200`)
-      .map(r => ({ ...r, entry_price: num(r.entry_price), shares: num(r.shares), cost: num(r.cost), exit_price: num(r.exit_price), pnl: num(r.pnl), min_from_obs: num(r.min_from_obs) }));
+      .map(r => ({ ...r, entry_price: num(r.entry_price), shares: num(r.shares), cost: num(r.cost), exit_price: num(r.exit_price), pnl: num(r.pnl), min_from_obs: num(r.min_from_obs), nowcast_p: num(r.nowcast_p) }));
     const collapses = (await db`SELECT city, ymd, temp_label, from_ask, to_ask, started_at, metar_phase, min_from_obs
       FROM sv2_collapses WHERE instance = 'beijing-shanghai' ORDER BY started_at DESC LIMIT 200`)
       .map(r => ({ ...r, from_ask: num(r.from_ask), to_ask: num(r.to_ask), min_from_obs: num(r.min_from_obs) }));

@@ -305,6 +305,7 @@ const pages = {
         ${c.phase ? row('METAR-Phase', `${phaseBadge(c.phase)} <span class="text-muted">${isNum(c.minFromObs) ? `${c.minFromObs} min nach Messung` : ''}</span>`) : ''}
         ${row('Veröffentlichung', c.station?.median != null ? `≈ ${nf(1).format(c.station.median)} min nach Messung (p90 ${nf(1).format(c.station.p90)})` : '—')}
         ${c.leader ? row('Marktführer', `${esc(c.leader.label)} · ${fmt.price(c.leader.ask)} · Tiefe ${fmt.num(c.leader.depth)}`) : ''}
+        ${c.leader?.nowcast ? row('Nowcast (nur Anzeige)', `<span title="Wahrscheinlichkeit aus METAR-Historie 2018–2025 + heutigen Meldungen. Beeinflusst keine Käufe.">${fmt.pct(c.leader.nowcast.p)} gewinnt</span> <span class="text-muted">· bisher max ${c.leader.nowcast.max_so_far} °C, jetzt ${c.leader.nowcast.temp} °C</span>`) : ''}
         ${c.decision ? row('Entscheidung', esc(reasonLabel(c.decision.replace(/^SKIP /, '')))) : ''}
       </div></div>`).join('');
 
@@ -332,6 +333,7 @@ const pages = {
         { key: 'reason', label: 'Grund', render: r => `<span title="${esc(JSON.stringify(r.detail || {}))}">${esc(reasonLabel(r.reason))}</span>`, text: r => reasonLabel(r.reason), wrap: true },
         { key: 'leader_temp', label: 'Führer' },
         { key: 'leader_ask', label: 'Ask', align: 'right', render: r => fmt.price(r.leader_ask) },
+        { key: 'nowcast_p', label: 'Nowcast', align: 'right', render: r => fmt.pct(r.nowcast_p) },
         { key: 'metar_phase', label: 'Phase', render: r => phaseBadge(r.metar_phase) },
         { key: 'n', label: 'Scans', align: 'right', render: r => fmt.num(r.n) },
       ],
@@ -345,6 +347,7 @@ const pages = {
         { key: 'temp_label', label: 'Stufe' },
         { key: 'entry_price', label: 'Preis', align: 'right', render: r => fmt.price(r.entry_price) },
         { key: 'cost', label: 'Einsatz', align: 'right', render: r => fmt.usd(r.cost) },
+        { key: 'nowcast_p', label: 'Nowcast', align: 'right', render: r => fmt.pct(r.nowcast_p) },
         { key: 'metar_phase', label: 'Phase', render: r => `${phaseBadge(r.metar_phase)} <span class="text-muted text-xs">${isNum(r.min_from_obs) ? r.min_from_obs + ' min' : ''}</span>` },
         { key: 'status', label: 'Stand', render: r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren')
             : r.status === 'exited' ? badge('badge-warn', `verkauft @ ${fmt.price(r.exit_price)}`) : badge('badge-info', 'offen') },
