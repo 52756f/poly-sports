@@ -135,4 +135,4 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
 - Dashboard tab **Wetter-Scalper** (`#scalper`): `GET /api/scalper` reads `sv2_status`, `sv2_decisions`, `sv2_positions`, `sv2_collapses` (read-only). Screenshot list in `dashboard/test/hub-screens.mjs` includes `scalper`.
 
 ## Git
-- Private repo `git@github.com:52756f/poly-sports.git` (branch main, since 2026-12-04). `.gitignore` excludes `.env*` (secrets), `node_modules`, logs. The DB is not in git.
+- Private repo `git@github.com:52756f/poly-sports.git` (branch main, since 2026-12-04). `.gitignore` excludes `.env*` (secrets), `node_modules`, logs. The DB is not in git — it is backed up on the remote DB server (abf24.net), no local backup needed (user, 2026-12-04).
