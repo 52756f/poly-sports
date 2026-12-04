@@ -57,7 +57,7 @@ async function book(token) {
 
 const tierOf = slug => /^atp-/.test(slug) ? 'atp' : /^wta-/.test(slug) ? 'wta' : /^itf-/.test(slug) ? 'itf' : null;
 // ITF titles start with M15/M25 (men) or W15…W100 (women).
-const tourOf = (tier, title) => tier === 'itf' ? (/^W\d/.test(title) ? 'wta' : /^M\d/.test(title) ? 'atp' : null) : tier;
+export const tourOf = (tier, title) => tier === 'itf' ? (/^W\d/.test(title) ? 'wta' : /^M\d/.test(title) ? 'atp' : null) : tier;
 
 export async function run({ live = false, log = console.log } = {}) {
   if (live) log('WARN: job is set to LIVE, but tennis-scan has no ordering yet — running as DRY');
@@ -148,6 +148,11 @@ export async function run({ live = false, log = console.log } = {}) {
     if (decision === 'BUY') stats[strategy === 'A+B' ? 'buyAB' : strategy === 'A' ? 'buyA' : 'buyB']++;
 
     // Once BUY, the entry stays as decided (honest evaluation); later scans only refresh market prices.
+    // Model/edge are info only: for a frozen BUY decided before the ranks were known, fill them in later
+    // for the frozen pick and frozen price (never changes the decision).
+    const pickModel = sql`(CASE WHEN EXCLUDED.rank_a IS NULL OR EXCLUDED.rank_b IS NULL THEN NULL
+      WHEN ps_signals.pick = EXCLUDED.player_a THEN round((power(EXCLUDED.rank_b, ${C.exponent}) / (power(EXCLUDED.rank_a, ${C.exponent}) + power(EXCLUDED.rank_b, ${C.exponent})))::numeric, 3)
+      ELSE round((power(EXCLUDED.rank_a, ${C.exponent}) / (power(EXCLUDED.rank_a, ${C.exponent}) + power(EXCLUDED.rank_b, ${C.exponent})))::numeric, 3) END)`;
     const keep = col => sql`${sql(col)} = CASE WHEN ps_signals.decision = 'BUY' THEN ps_signals.${sql(col)} ELSE EXCLUDED.${sql(col)} END`;
     await sql`
       INSERT INTO ps_signals ${sql({ ...row, decided_at: decision === 'BUY' ? new Date() : null })}
@@ -155,8 +160,10 @@ export async function run({ live = false, log = console.log } = {}) {
         last_seen = now(), match = EXCLUDED.match, start_time = EXCLUDED.start_time,
         rank_a = EXCLUDED.rank_a, rank_b = EXCLUDED.rank_b, ask_a = EXCLUDED.ask_a, ask_b = EXCLUDED.ask_b,
         bid_a = EXCLUDED.bid_a, bid_b = EXCLUDED.bid_b, favourite = EXCLUDED.favourite,
-        ${keep('pick')}, ${keep('pick_token')}, ${keep('model_prob')}, ${keep('pm_price')}, ${keep('spread')},
-        ${keep('depth')}, ${keep('edge')}, ${keep('strategy')}, ${keep('reason')}, ${keep('decided_at')}, ${keep('decision')}`;
+        ${keep('pick')}, ${keep('pick_token')}, ${keep('pm_price')}, ${keep('spread')},
+        ${keep('depth')}, ${keep('strategy')}, ${keep('reason')}, ${keep('decided_at')}, ${keep('decision')},
+        model_prob = CASE WHEN ps_signals.decision = 'BUY' THEN COALESCE(ps_signals.model_prob, ${pickModel}) ELSE EXCLUDED.model_prob END,
+        edge = CASE WHEN ps_signals.decision = 'BUY' THEN COALESCE(ps_signals.edge, round(${pickModel} - ps_signals.pm_price, 3)) ELSE EXCLUDED.edge END`;
   }
   const buys = stats.buyA + stats.buyB + stats.buyAB;
   return `Test: ${stats.matches} Spiele geprüft, ${buys} Kaufsignale (A ${stats.buyA}, B ${stats.buyB}, A+B ${stats.buyAB})` +
