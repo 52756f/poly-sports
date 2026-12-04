@@ -168,8 +168,8 @@ async function lastRequest(job) {
   return r ? { ...r, requested_at: isoOrNull(r.requested_at), started_at: isoOrNull(r.started_at), finished_at: isoOrNull(r.finished_at) } : null;
 }
 
-// Women's football leagues: league name with "Frauen" or a women's league code (wwcquefa, wsl, nwsl, uwcl).
-const WOMEN = /Frauen|^(WWC|WSL|NWSL|UWCL)/i;
+// Women's football leagues: league name with "Frauen" or a Polymarket women's code (list: WOMEN_LEAGUES in jobs/football-scan.mjs).
+const WOMEN = /Frauen|^(WWCQUEFA|WEUQ|WEUC|UWEC|UWCL|WSL2?|NWSL|FIFAW|U20WWC|ASEANW)$/i;
 
 async function signalRows(tail) {
   const rows = await db`SELECT * FROM ps_signals ${tail}`;

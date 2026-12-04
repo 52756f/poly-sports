@@ -53,7 +53,11 @@ const LEAGUE_NAMES = {
   ind: 'Indian Super League', isp: 'Indian Super League', aus1: 'A-League', mls: 'MLS', lmx: 'Liga MX', bra: 'Brasileirão', bra2: 'Série B', arg: 'Liga Argentina',
   ucl: 'Champions League', uel: 'Europa League', uecl: 'Conference League', aut: 'Bundesliga AT', itsb: 'Serie B', pt2: 'Liga Portugal 2',
   wsl: 'WSL (Frauen)', nwsl: 'NWSL (Frauen)', uwcl: 'Champions League Frauen', wwcquefa: 'WM-Quali UEFA (Frauen)',
+  wsl2: 'WSL 2 (Frauen)', uwec: 'Europa Cup (Frauen)', weuq: 'EM-Quali (Frauen)', weuc: 'EM (Frauen)', fifaw: 'WM (Frauen)',
+  u20wwc: 'U20-WM (Frauen)', aseanw: 'ASEAN (Frauen)',
 };
+// Women's football codes on Polymarket (gamma /sports, soccer tag 100350; checked 2026-12-04).
+export const WOMEN_LEAGUES = ['wwcquefa', 'weuq', 'weuc', 'uwec', 'uwcl', 'wsl', 'wsl2', 'nwsl', 'fifaw', 'u20wwc', 'aseanw'];
 export const leagueName = slug => { const p = String(slug).split('-')[0]; return LEAGUE_NAMES[p] ?? p.toUpperCase(); };
 
 async function fetchEvents(C) {
