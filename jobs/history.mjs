@@ -1,0 +1,35 @@
+// history — closed and lost positions of both wallets as Polymarket reports them → ps_closed_positions.
+// Read-only towards Polymarket. Worker job, every 30 min (slow: many pages).
+import { pm, sleep, listAll, EXCLUDED_CATEGORIES } from '../lib/polymarket.mjs';
+import { sql } from '../lib/db.mjs';
+import { categorize } from '../lib/categorize.mjs';
+
+const num = v => (v === null || v === undefined || v === '' ? null : Number(v));
+const iso = v => { if (!v) return null; const d = new Date(/^\d+$/.test(String(v)) ? Number(v) : v); return isNaN(d) ? null : d; };
+
+export async function run() {
+  const rows = [];
+  for (const w of [process.env.DEPOSIT_WALLET, process.env.PROXY_WALLET].filter(a => /^0x[0-9a-fA-F]{40}$/.test(a ?? ''))) {
+    rows.push(...await listAll(() => pm.listPositions({ user: w, status: 'CLOSED', pageSize: 100 }), { max: 1500 }));
+    await sleep(1500);
+    // Lost positions that were never redeemed still show as REDEEMABLE with value 0.
+    rows.push(...await listAll(() => pm.listPositions({ user: w, status: 'REDEEMABLE_LOST', pageSize: 100 }), { max: 1000 }));
+    await sleep(1500);
+  }
+  const seen = new Set();
+  const uniq = rows.filter(p => { const k = `${p.wallet}:${p.assetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  await categorize(uniq);
+  const closed = uniq.filter(p => !EXCLUDED_CATEGORIES.has(p._category)).map(p => {
+    const pnl = num(p.totalPnl ?? p.realizedPnl);
+    return {
+      wallet: p.wallet.toLowerCase(), asset_id: String(p.assetId), closed_at: iso(p.lastEventAt || p.endDate),
+      category: p._category, market: p.title, outcome: p.outcome, shares: num(p.totalSize), entry: num(p.avgPrice),
+      exit: num(p.currentPrice), cost: num(p.totalCostUsdc), pnl, result: pnl > 0 ? 'WIN' : 'LOSS',
+    };
+  });
+  await sql.begin(async tx => {
+    await tx`DELETE FROM ps_closed_positions`;
+    for (let i = 0; i < closed.length; i += 500) await tx`INSERT INTO ps_closed_positions ${tx(closed.slice(i, i + 500))}`;
+  });
+  return `${closed.length} abgeschlossene Positionen`;
+}

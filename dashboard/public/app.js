@@ -1,0 +1,706 @@
+// poly-sports dashboard — frontend (read-only)
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const REFRESH_MS = 30_000;
+let config = { politicsActive: false };
+let currentPage = 'overview';
+let lastUpdate = 0;
+const charts = {};
+
+// ── Formatting ───────────────────────────────────────────────────────────────
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const nf = (d) => new Intl.NumberFormat('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = {
+  usd: v => isNum(v) ? `${nf(2).format(v)} $` : '—',
+  signedUsd: v => isNum(v) ? `${v > 0 ? '+' : ''}${nf(2).format(v)} $` : '—',
+  pct: v => isNum(v) ? `${nf(1).format(v * 100)} %` : '—',
+  signedPct: v => isNum(v) ? `${v > 0 ? '+' : ''}${nf(1).format(v * 100)} %` : '—',
+  price: v => isNum(v) ? `${nf(1).format(v * 100)} ¢` : '—',
+  num: v => isNum(v) ? nf(0).format(v) : '—',
+  dt: v => v ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—',
+  bytes: v => isNum(v) ? `${nf(1).format(v / 1024 ** 3)} GB` : '—',
+  ago: ts => {
+    if (!ts) return 'nie';
+    const s = Math.round((Date.now() - new Date(ts).getTime()) / 1000);
+    if (s < 60) return `vor ${s} s`;
+    if (s < 3600) return `vor ${Math.round(s / 60)} min`;
+    if (s < 86400) return `vor ${Math.round(s / 3600)} h`;
+    return `vor ${Math.round(s / 86400)} d`;
+  },
+  duration: s => {
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+  },
+};
+const tone = v => !isNum(v) || v === 0 ? 'text-ink' : v > 0 ? 'text-pos' : 'text-neg';
+const icons = () => window.lucide && lucide.createIcons();
+
+// ── API ──────────────────────────────────────────────────────────────────────
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (res.status === 401 && !path.startsWith('api/login')) { showLogin(); throw new Error('unauthorized'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.message || data.error || res.statusText), { status: res.status });
+  return data;
+}
+
+// ── Building blocks ──────────────────────────────────────────────────────────
+function emptyState(icon, title, text) {
+  return `<div class="flex flex-col items-center justify-center text-center py-12 px-4 gap-2">
+    <span class="w-12 h-12 rounded-full bg-elevated text-muted flex items-center justify-center"><i data-lucide="${icon}" class="w-6 h-6"></i></span>
+    <p class="font-medium text-ink">${esc(title)}</p>
+    <p class="text-sm text-muted max-w-sm">${esc(text)}</p>
+  </div>`;
+}
+
+function errorState(err) {
+  return emptyState('triangle-alert', 'Daten konnten nicht geladen werden', err?.message || 'Unbekannter Fehler');
+}
+
+function kpiCard({ label, icon, value, sub, valueClass = 'text-ink', iconClass = 'bg-accent-soft text-accent' }) {
+  return `<div class="card p-6">
+    <div class="flex items-center justify-between">
+      <span class="text-sm font-medium text-muted">${esc(label)}</span>
+      <span class="w-10 h-10 rounded-lg ${iconClass} flex items-center justify-center"><i data-lucide="${icon}" class="w-5 h-5"></i></span>
+    </div>
+    <div class="mt-3 text-3xl font-bold num ${valueClass}">${value}</div>
+    <div class="mt-2 text-sm text-muted">${sub}</div>
+  </div>`;
+}
+
+function kpiSkeleton(n = 4) {
+  return Array.from({ length: n }, () => `<div class="card p-6 space-y-4">
+    <div class="skeleton h-4 w-1/2"></div><div class="skeleton h-8 w-2/3"></div><div class="skeleton h-3 w-1/3"></div></div>`).join('');
+}
+
+function tableSkeleton() {
+  return `<div class="card p-6 space-y-3">${Array.from({ length: 5 }, () => '<div class="skeleton h-5 w-full"></div>').join('')}</div>`;
+}
+
+const badge = (cls, text) => `<span class="badge ${cls}">${esc(text)}</span>`;
+const decisionBadge = d => d === 'BUY' ? badge('badge-pos', 'Kaufen') : d === 'SKIP' ? badge('badge-neutral', 'Auslassen') : badge('badge-neutral', d || '—');
+const modeBadge = m => m === 'LIVE' ? badge('badge-neg', 'LIVE') : m === 'DRY' ? badge('badge-warn', 'Testmodus') : badge('badge-neutral', 'Unbekannt');
+const catLabel = { tennis: 'Tennis', football: 'Fußball', politics: 'Politik', weather: 'Wetter', sports: 'Sport', other: 'Sonstiges' };
+const walletBadge = w => w === 'Proxy' ? badge('badge-neutral', 'Proxy') : badge('badge-info', 'Deposit');
+const shortAddr = a => a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—';
+const catFilter = (rows, extra = []) => ({ options: [['ALL', 'Alle'], ...[...new Set(rows.map(r => r.category))].filter(Boolean).sort().map(c => [c, catLabel[c] || c]), ...extra], test: (r, f) => r.category === f });
+
+// Data table with search, filter pills, sort and pagination; becomes cards on mobile.
+const tables = {};
+function dataTable(id, opts) {
+  const el = document.getElementById(id);
+  const st = tables[id] ||= { q: '', filter: 'ALL', sort: opts.defaultSort || null, dir: opts.defaultDir || 1, page: 0 };
+  const pageSize = opts.pageSize || 10;
+  let rows = opts.rows || [];
+  if (opts.filters && st.filter !== 'ALL') rows = rows.filter(r => opts.filters.test(r, st.filter));
+  if (st.q) {
+    const q = st.q.toLowerCase();
+    rows = rows.filter(r => opts.columns.some(c => String(c.text ? c.text(r) : r[c.key] ?? '').toLowerCase().includes(q)));
+  }
+  if (st.sort) {
+    const col = opts.columns.find(c => c.key === st.sort);
+    const v = r => col.sortValue ? col.sortValue(r) : r[col.key];
+    rows = [...rows].sort((a, b) => { const x = v(a), y = v(b); return (x > y ? 1 : x < y ? -1 : 0) * st.dir; });
+  }
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  st.page = Math.min(st.page, pages - 1);
+  const view = rows.slice(st.page * pageSize, st.page * pageSize + pageSize);
+  const total = (opts.rows || []).length;
+
+  const head = opts.columns.map(c => `<th class="th ${c.align === 'right' ? 'text-right' : ''}">
+      ${c.sortable === false ? esc(c.label) : `<button data-sort="${c.key}" class="inline-flex items-center gap-1 hover:text-ink ${c.align === 'right' ? 'flex-row-reverse' : ''}">
+        ${esc(c.label)}<i data-lucide="${st.sort === c.key ? (st.dir > 0 ? 'chevron-up' : 'chevron-down') : 'chevrons-up-down'}" class="w-3 h-3"></i></button>`}
+    </th>`).join('');
+  const cell = (c, r) => c.render ? c.render(r) : esc(r[c.key] ?? '—');
+  const body = view.map(r => `<tr class="hover:bg-elevated/60 transition-colors ${opts.rowClass ? opts.rowClass(r) : ''}">
+      ${opts.columns.map(c => `<td class="td ${c.align === 'right' ? 'text-right num' : ''} ${c.wrap ? '!whitespace-normal min-w-64' : ''}">${cell(c, r)}</td>`).join('')}</tr>`).join('');
+  const cards = view.map(r => `<div class="p-4 space-y-2 ${opts.rowClass ? opts.rowClass(r) : ''}">
+      ${opts.columns.map(c => `<div class="flex justify-between gap-4 text-sm"><span class="text-muted">${esc(c.label)}</span><span class="text-right ${c.align === 'right' ? 'num' : ''}">${cell(c, r)}</span></div>`).join('')}</div>`).join('');
+
+  el.innerHTML = `<div class="card overflow-hidden">
+    <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <h2 class="font-semibold">${esc(opts.title)}</h2>
+        <span class="bg-elevated text-ink-2 text-xs font-medium px-2.5 py-0.5 rounded-full num">${fmt.num(total)}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        ${opts.filters ? `<div class="flex gap-1" role="group">${opts.filters.options.map(([v, l]) => `<button class="pill ${st.filter === v ? 'active' : ''}" data-filter="${esc(v)}">${esc(l)}</button>`).join('')}</div>` : ''}
+        <input type="search" placeholder="Suchen…" value="${esc(st.q)}" class="input w-full sm:w-56" data-search aria-label="Suchen">
+      </div>
+    </div>
+    ${total === 0 ? emptyState(opts.empty[0], opts.empty[1], opts.empty[2])
+      : rows.length === 0 ? emptyState('search-x', 'Keine Treffer', 'Suche oder Filter anpassen.')
+      : `<div class="hidden md:block overflow-x-auto"><table class="w-full text-sm">
+          <thead class="sticky top-0 bg-surface"><tr class="border-b border-line">${head}</tr></thead>
+          <tbody class="divide-y divide-line/60">${body}</tbody></table></div>
+        <div class="md:hidden divide-y divide-line">${cards}</div>
+        <div class="px-4 md:px-6 py-3 border-t border-line flex items-center justify-between text-sm">
+          <span class="text-muted num">${st.page * pageSize + 1}–${st.page * pageSize + view.length} von ${rows.length}</span>
+          <div class="flex gap-1">
+            <button class="btn" data-page-step="-1" ${st.page === 0 ? 'disabled' : ''}>Zurück</button>
+            <button class="btn" data-page-step="1" ${st.page >= pages - 1 ? 'disabled' : ''}>Weiter</button>
+          </div>
+        </div>`}
+  </div>`;
+
+  const rerender = () => dataTable(id, opts);
+  $$('[data-sort]', el).forEach(b => b.onclick = () => {
+    st.dir = st.sort === b.dataset.sort ? -st.dir : 1; st.sort = b.dataset.sort; rerender();
+  });
+  $$('[data-filter]', el).forEach(b => b.onclick = () => { st.filter = b.dataset.filter; st.page = 0; rerender(); });
+  $$('[data-page-step]', el).forEach(b => b.onclick = () => { st.page += Number(b.dataset.pageStep); rerender(); });
+  const s = $('[data-search]', el);
+  s.oninput = () => { st.q = s.value; st.page = 0; rerender(); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  icons();
+}
+
+// ── Charts ───────────────────────────────────────────────────────────────────
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function renderChart(id, build, empty) {
+  const box = document.getElementById(id);
+  charts[id]?.destroy(); delete charts[id];
+  if (!build) { box.innerHTML = emptyState(...empty); icons(); return; }
+  box.innerHTML = '<canvas></canvas>';
+  const grid = cssVar('--border'), ink = cssVar('--muted');
+  const cfg = build();
+  cfg.options = {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), borderColor: grid, borderWidth: 1 } },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: ink, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }, border: { color: grid } },
+      y: { grid: { color: grid }, ticks: { color: ink, maxTicksLimit: 6 }, border: { display: false, dash: [4, 4] }, ...(cfg.yBeginAtZero ? { beginAtZero: true } : {}) },
+    },
+    ...cfg.options,
+  };
+  charts[id] = new Chart($('canvas', box), cfg);
+}
+
+// ── Pages ────────────────────────────────────────────────────────────────────
+const signalColumns = (sport) => [
+  { key: 'start', label: 'Start', render: r => `${fmt.dt(r.start)}${started(r) ? ' ' + badge('badge-neutral', 'läuft') : ''}`, text: r => fmt.dt(r.start) },
+  ...(sport === 'football' ? [{ key: 'league', label: 'Liga', render: r => esc(String(r.league || '').toUpperCase()) }] : []),
+  { key: 'match', label: 'Spiel', render: r => `<span class="text-ink">${esc(r.match)}</span>` },
+  ...(sport === 'tennis' ? [
+    { key: 'tier', label: 'Tour', render: r => esc((r.tier || '').toUpperCase()) },
+    { key: 'pick', label: 'Tipp', render: r => `${esc(r.pick)}${r.rank_pick ? ` <span class="text-muted">#${r.rank_pick}</span>` : ''}${r.pick !== r.favourite ? ' ' + badge('badge-warn', 'Außenseiter') : ''}`, text: r => r.pick },
+  ] : [{ key: 'pick', label: 'Tipp', render: r => `${esc(r.pick)}${r.pick !== r.favourite ? ' ' + badge('badge-warn', 'nicht Markt-Favorit') : ''}`, text: r => r.pick }]),
+  { key: 'model_prob', label: sport === 'football' ? 'Fair' : 'Modell', align: 'right', render: r => fmt.pct(r.model_prob ?? r.fair_prob), sortValue: r => r.model_prob ?? r.fair_prob },
+  { key: 'pm_price', label: 'Preis', align: 'right', render: r => fmt.price(r.pm_price) },
+  { key: 'edge', label: 'Vorteil', align: 'right', render: r => `<span class="${tone(r.edge)}">${fmt.signedPct(r.edge)}</span>` },
+  { key: 'decision', label: 'Entscheidung', render: r => decisionBadge(r.decision) },
+  ...(['tennis', 'football'].includes(sport) ? [
+    { key: 'strategy', label: 'Strategie', render: r => esc(r.strategy || '—') },
+    { key: 'reason', label: 'Grund', wrap: true, render: r => `<span class="text-ink-2">${esc(r.reason || '')}</span>` },
+    { key: 'result', label: 'Ergebnis', render: r => r.result === 'win' ? badge('badge-pos', 'Gewonnen') : r.result === 'loss' ? badge('badge-neg', 'Verloren') : r.result === 'void' ? badge('badge-neutral', 'Abgesagt') : started(r) ? badge('badge-neutral', 'offen') : '—' },
+  ] : []),
+];
+const started = r => r.start && new Date(r.start).getTime() <= Date.now();
+const decisionFilter = { options: [['ALL', 'Alle'], ['BUY', 'Kaufen'], ['SKIP', 'Auslassen']], test: (r, f) => r.decision === f };
+
+// ScalperV2 skip reasons → German.
+const REASONS = {
+  paper_buy: 'Papier-Kauf', city_day_done: 'heute schon gekauft', no_ask: 'kein Angebot', leader_tie: 'kein eindeutiger Führer',
+  ask_band: 'Preis außerhalb 87–93 ¢', thin_book: 'zu wenig Angebot', history_cold: 'Kursverlauf noch zu kurz', thin_depth: 'Tiefe nicht stabil',
+  upward_spike: 'Preissprung nach oben unbestätigt', falling_knife: 'Kurs fällt', leader_unstable: 'Abstand zum Zweiten zu klein',
+  challenger_rising: 'andere Stufe steigt', challenger_rel_rising: 'andere Stufe steigt stark', next_bracket_high: 'höhere Nachbarstufe zu teuer',
+  next_bracket_low: 'tiefere Nachbarstufe zu teuer', dist_drift: 'Marktmitte wandert weg', flow_drift: 'Geldfluss gegen die Stufe',
+  metar_unavailable: 'keine aktuelle METAR', metar_contradiction: 'gemessene Temperatur schon höher', metar_hard_block: 'Sperre: Messung noch nicht öffentlich',
+  metar_publication_race: 'vor Meldung: Führer wackelt', risk_stopped: 'Tagesverlust erreicht', risk_max_open: 'max. offene Positionen',
+  risk_daily_notional: 'Tageseinsatz erreicht', risk_balance_cap: 'Budget erschöpft', ladder_error: 'Markt nicht lesbar',
+};
+const reasonLabel = r => REASONS[r] || (String(r).startsWith('BUY') ? r.replace('BUY', 'Kauf') : r);
+
+const pages = {
+  async overview() {
+    $('#kpis').innerHTML ||= kpiSkeleton();
+    const d = await api('api/overview');
+    const k = d.kpis || {};
+    const noData = d.kpis ? '' : 'Noch keine Daten';
+    $('#kpis').innerHTML = [
+      kpiCard({ label: 'Guthaben (pUSD)', icon: 'wallet', value: fmt.usd(k.balance), sub: noData || (k.proxy_balance > 0.01 ? `+ ${fmt.usd(k.proxy_balance)} auf Proxy-Wallet` : 'Deposit-Wallet') }),
+      kpiCard({ label: 'Offene Positionen', icon: 'layers', value: fmt.usd(k.positions_value), sub: noData || `${fmt.num(k.positions_count)} Positionen${k.redeemable_value > 0.01 ? ` · ${fmt.usd(k.redeemable_value)} einlösbar` : ''}` }),
+      kpiCard({ label: 'Gewinn heute', icon: 'trending-up', value: fmt.signedUsd(k.pnl_today), valueClass: tone(k.pnl_today), sub: noData || 'letzte 24 h, Deposit-Wallet',
+        iconClass: isNum(k.pnl_today) && k.pnl_today < 0 ? 'bg-neg-soft text-neg' : 'bg-pos-soft text-pos' }),
+      kpiCard({ label: 'Trefferquote 30 Tage', icon: 'target', value: fmt.pct(k.win_rate_30d), sub: noData || `${fmt.num(k.trades_30d)} abgeschlossene Trades`, iconClass: 'bg-warn-soft text-warn' }),
+    ].join('');
+
+    renderChart('pnl-chart', d.pnl?.length ? () => ({
+      type: 'line',
+      data: { labels: d.pnl.map(p => p.date), datasets: [{ data: d.pnl.map(p => p.pnl), borderColor: cssVar('--chart-1'), backgroundColor: cssVar('--accent-soft'), fill: true, tension: 0.3, pointRadius: 0 }] },
+    }) : null, ['line-chart', 'Noch kein Verlauf', 'Sobald Trades abgeschlossen sind, erscheint hier der Gewinn-Verlauf.']);
+
+    $('#bots').innerHTML = d.bots.map(b => `<div class="flex items-center justify-between gap-3 p-3 rounded-lg bg-elevated/50">
+      <div class="flex items-center gap-3">
+        <i data-lucide="${b.id === 'tennis' ? 'target' : 'goal'}" class="w-5 h-5 text-muted"></i>
+        <div><div class="text-sm font-medium text-ink">${esc(catLabel[b.id])}</div>
+        <div class="text-xs text-muted">Letzter Lauf: ${fmt.ago(b.last_run)}</div></div>
+      </div>${b.last_run ? modeBadge(b.mode) : badge('badge-neutral', 'Noch nicht gelaufen')}</div>`).join('');
+
+    dataTable('overview-signals', {
+      title: 'Nächste Kauf-Signale', rows: d.signals, pageSize: 5, defaultSort: 'start',
+      columns: [{ key: 'sport', label: 'Sport', render: r => esc(catLabel[r.sport] || r.sport) }, ...signalColumns().filter(c => c.key !== 'decision')],
+      empty: ['radar', 'Keine Kauf-Signale', 'Die Scanner haben noch nichts gefunden oder sind noch nicht eingerichtet.'],
+    });
+  },
+
+  async tennis() {
+    $('#tennis-table').innerHTML ||= tableSkeleton();
+    await renderSignalStats('tennis');
+    const { signals } = await api('api/signals?sport=tennis');
+    dataTable('tennis-table', {
+      title: 'Tennis-Spiele und Signale', rows: signals, columns: signalColumns('tennis'), filters: decisionFilter, defaultSort: 'start',
+      rowClass: r => started(r) ? 'opacity-50' : '',
+      empty: ['target', 'Keine Tennis-Spiele', 'In den nächsten 36 Stunden gibt es keine passenden Einzel. Gestartete Spiele werden grau angezeigt.'],
+    });
+  },
+
+  async football() {
+    $('#football-table').innerHTML ||= tableSkeleton();
+    await renderSignalStats('football');
+    const { signals } = await api('api/signals?sport=football');
+    const leagues = [...new Set(signals.map(s => s.league).filter(Boolean))].sort();
+    dataTable('football-table', {
+      title: 'Fußball-Spiele und Signale', rows: signals, columns: signalColumns('football'), defaultSort: 'start',
+      filters: leagues.length
+        ? { options: [['ALL', 'Alle Ligen'], ...leagues.map(l => [l, l])], test: (r, f) => r.league === f }
+        : decisionFilter,
+      rowClass: r => started(r) ? 'opacity-50' : '',
+      empty: ['goal', 'Keine Fußballspiele', 'In den nächsten 12 Stunden gibt es keine passenden Spiele. Gekauft wird nur der Favorit, nie das Remis.'],
+    });
+  },
+
+  async scalper() {
+    $('#scalper-kpis').innerHTML ||= kpiSkeleton();
+    const d = await api('api/scalper');
+    const st = d.status;
+    if (!st) { $('#scalper-kpis').innerHTML = `<div class="card sm:col-span-2 xl:col-span-4">${emptyState('cloud-sun', 'Worker noch nicht gelaufen', 'Der ScalperV2-Worker hat noch keinen Status geschrieben.')}</div>`; return; }
+    const fresh = Date.now() - new Date(st.updated_at).getTime() < 3 * 60_000;
+    const done = d.positions.filter(p => p.result), wins = done.filter(p => p.result === 'win').length;
+    const pnl = d.positions.some(p => p.pnl != null) ? d.positions.reduce((a, p) => a + (p.pnl ?? 0), 0) : null;
+    const r = st.risk || {};
+    $('#scalper-kpis').innerHTML = [
+      kpiCard({ label: 'Modus', icon: 'flask-conical', value: st.dry_run ? 'Papier' : 'LIVE', valueClass: st.dry_run ? 'text-warn' : 'text-neg',
+        sub: `${esc(st.label)} · Worker ${fresh ? `aktiv, ${fmt.ago(st.updated_at)}` : `<span class="text-neg">steht seit ${fmt.ago(st.updated_at).replace('vor ', '')}</span>`}`, iconClass: 'bg-warn-soft text-warn' }),
+      kpiCard({ label: 'Papier-Gewinn gesamt', icon: 'trending-up', value: fmt.signedUsd(pnl), valueClass: tone(pnl), sub: `${fmt.num(d.positions.length)} Käufe · 5 Shares je Kauf`,
+        iconClass: isNum(pnl) && pnl < 0 ? 'bg-neg-soft text-neg' : 'bg-pos-soft text-pos' }),
+      kpiCard({ label: 'Trefferquote', icon: 'target', value: done.length ? fmt.pct(wins / done.length) : '—', sub: done.length ? `${wins} von ${done.length} entschieden` : 'noch nichts entschieden' }),
+      kpiCard({ label: 'Heute', icon: 'shield', value: fmt.signedUsd(r.pnl_today), valueClass: tone(r.pnl_today),
+        sub: r.stopped ? '<span class="text-neg">Tagesverlust erreicht – keine Käufe mehr</span>' : `offen ${fmt.num(r.open_n)} · Einsatz ${fmt.usd(r.notional_today)} von 20 $ · Stopp bei −5 $`, iconClass: 'bg-accent-soft text-accent' }),
+    ].join('');
+
+    const phaseBadge = ph => ({ hard: badge('badge-neg', 'gesperrt (Meldung)'), pre: badge('badge-warn', 'vor Meldung'), post: badge('badge-pos', 'nach Meldung'), free: badge('badge-neutral', 'frei') })[ph] || badge('badge-neutral', '—');
+    const row = (k, v) => `<div class="flex justify-between gap-4 text-sm py-1"><span class="text-muted">${k}</span><span class="text-ink num text-right">${v}</span></div>`;
+    $('#scalper-cities').innerHTML = (st.cities || []).map(c => `<div class="card p-6">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="font-semibold">${esc(c.city)} <span class="text-muted font-normal text-sm">${esc(c.station?.icao || '')}</span></h2>
+        ${c.inWindow ? badge('badge-pos', 'Einstiegsfenster') : c.idle ? badge('badge-neutral', 'Pause') : badge('badge-info', 'beobachtet')}
+      </div>
+      <div class="mt-3">
+        ${row('Ortszeit', `${esc(c.local || '—')} · Fenster ${esc(c.window || '—')}`)}
+        ${c.error ? row('Fehler', `<span class="text-neg">${esc(c.error)}</span>`) : ''}
+        ${c.phase ? row('METAR-Phase', `${phaseBadge(c.phase)} <span class="text-muted">${isNum(c.minFromObs) ? `${c.minFromObs} min nach Messung` : ''}</span>`) : ''}
+        ${row('Veröffentlichung', c.station?.median != null ? `≈ ${nf(1).format(c.station.median)} min nach Messung (p90 ${nf(1).format(c.station.p90)})` : '—')}
+        ${c.leader ? row('Marktführer', `${esc(c.leader.label)} · ${fmt.price(c.leader.ask)} · Tiefe ${fmt.num(c.leader.depth)}`) : ''}
+        ${c.decision ? row('Entscheidung', esc(reasonLabel(c.decision.replace(/^SKIP /, '')))) : ''}
+      </div></div>`).join('');
+
+    $('#scalper-phase').innerHTML = `<div class="card overflow-hidden">
+      <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-semibold">Auswertung nach METAR-Phase</h2>
+        <span class="text-xs text-muted">Wann wurde gekauft, wann stürzten Kurse ab? Zeigt, ob die Fallen wirklich um die Meldung herum zuschnappen.</span>
+      </div>
+      <div class="overflow-x-auto"><table class="w-full text-sm">
+        <thead><tr>${['Phase', 'Käufe', 'Entschieden', 'Gewonnen', 'Papier-Gewinn', 'Preisstürze'].map((h, i) => `<th class="th ${i ? 'text-right' : ''}">${h}</th>`).join('')}</tr></thead>
+        <tbody>${d.byPhase.map(x => `<tr class="hover:bg-elevated/60"><td class="td">${phaseBadge(x.phase)}</td>
+          <td class="td text-right num">${fmt.num(x.buys)}</td><td class="td text-right num">${fmt.num(x.resolved)}</td>
+          <td class="td text-right num">${fmt.num(x.wins)}</td><td class="td text-right num ${tone(x.pnl)}">${fmt.signedUsd(x.pnl)}</td>
+          <td class="td text-right num">${fmt.num(x.collapses)}</td></tr>`).join('')}</tbody>
+      </table></div></div>`;
+
+    const cities = [...new Set(d.decisions.map(x => x.city))];
+    dataTable('scalper-decisions', {
+      title: 'Entscheidungen im Einstiegsfenster', rows: d.decisions, defaultSort: 'last_at', defaultDir: -1,
+      filters: { options: [['ALL', 'Alle'], ['BUY', 'Kaufen'], ...cities.map(c => [c, c])], test: (r, f) => f === 'BUY' ? r.decision === 'BUY' : r.city === f },
+      columns: [
+        { key: 'last_at', label: 'Zeit', render: r => `${fmt.dt(r.first_at)}${r.n > 1 ? ` <span class="text-muted">– ${fmt.dt(r.last_at).slice(-5)}</span>` : ''}`, sortValue: r => r.last_at },
+        { key: 'city', label: 'Stadt' },
+        { key: 'decision', label: 'Entscheidung', render: r => decisionBadge(r.decision) },
+        { key: 'reason', label: 'Grund', render: r => `<span title="${esc(JSON.stringify(r.detail || {}))}">${esc(reasonLabel(r.reason))}</span>`, text: r => reasonLabel(r.reason), wrap: true },
+        { key: 'leader_temp', label: 'Führer' },
+        { key: 'leader_ask', label: 'Ask', align: 'right', render: r => fmt.price(r.leader_ask) },
+        { key: 'metar_phase', label: 'Phase', render: r => phaseBadge(r.metar_phase) },
+        { key: 'n', label: 'Scans', align: 'right', render: r => fmt.num(r.n) },
+      ],
+      empty: ['cloud-sun', 'Noch keine Entscheidungen', 'Entscheidungen entstehen nur in den Einstiegsfenstern: Shanghai 11:30–14:00, Beijing 14:07–17:00 Ortszeit (04:30–07:00 und 07:07–10:00 MEZ).'],
+    });
+    dataTable('scalper-positions', {
+      title: 'Papier-Käufe', rows: d.positions, defaultSort: 'opened_at', defaultDir: -1,
+      columns: [
+        { key: 'opened_at', label: 'Gekauft', render: r => fmt.dt(r.opened_at), sortValue: r => r.opened_at },
+        { key: 'city', label: 'Stadt' },
+        { key: 'temp_label', label: 'Stufe' },
+        { key: 'entry_price', label: 'Preis', align: 'right', render: r => fmt.price(r.entry_price) },
+        { key: 'cost', label: 'Einsatz', align: 'right', render: r => fmt.usd(r.cost) },
+        { key: 'metar_phase', label: 'Phase', render: r => `${phaseBadge(r.metar_phase)} <span class="text-muted text-xs">${isNum(r.min_from_obs) ? r.min_from_obs + ' min' : ''}</span>` },
+        { key: 'status', label: 'Stand', render: r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren')
+            : r.status === 'exited' ? badge('badge-warn', `verkauft @ ${fmt.price(r.exit_price)}`) : badge('badge-info', 'offen') },
+        { key: 'pnl', label: 'Gewinn', align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
+      ],
+      empty: ['shopping-cart', 'Noch keine Papier-Käufe', 'Gekauft wird nur, wenn alle Gates frei sind – das kann Tage dauern.'],
+    });
+    dataTable('scalper-collapses', {
+      title: 'Preisstürze (≥ 15 ¢ in 15 min ab ≥ 80 ¢)', rows: d.collapses, defaultSort: 'started_at', defaultDir: -1, pageSize: 5,
+      columns: [
+        { key: 'started_at', label: 'Beginn', render: r => fmt.dt(r.started_at), sortValue: r => r.started_at },
+        { key: 'city', label: 'Stadt' },
+        { key: 'temp_label', label: 'Stufe' },
+        { key: 'from_ask', label: 'Von → bis', align: 'right', render: r => `${fmt.price(r.from_ask)} → ${fmt.price(r.to_ask)}` },
+        { key: 'metar_phase', label: 'Phase', render: r => `${phaseBadge(r.metar_phase)} <span class="text-muted text-xs">${isNum(r.min_from_obs) ? r.min_from_obs + ' min nach Messung' : ''}</span>` },
+      ],
+      empty: ['activity', 'Keine Preisstürze', 'Noch kein Marktführer ist innerhalb von 15 Minuten eingebrochen.'],
+    });
+  },
+
+  async politics() {
+    const d = await api('api/politics');
+    if (!d.active) { location.hash = '#overview'; return; }
+    $('#politics-until').textContent = new Date(d.until).toLocaleDateString('de-DE');
+    const p = d.positions;
+    const sum = (f) => p.length ? p.reduce((a, r) => a + (Number(r[f]) || 0), 0) : null;
+    const value = p.length ? p.reduce((a, r) => a + (r.current ?? 0) * (r.shares ?? 0), 0) : null;
+    const cost = sum('cost');
+    $('#politics-kpis').innerHTML = [
+      kpiCard({ label: 'Positionen', icon: 'landmark', value: fmt.num(p.length), sub: 'offen' }),
+      kpiCard({ label: 'Aktueller Wert', icon: 'wallet', value: fmt.usd(value), sub: p.length ? 'zu aktuellen Preisen' : 'Noch keine Daten' }),
+      kpiCard({ label: 'Einsatz', icon: 'coins', value: fmt.usd(cost), sub: p.length ? 'Kosten gesamt' : 'Noch keine Daten', iconClass: 'bg-warn-soft text-warn' }),
+      kpiCard({ label: 'Gewinn offen', icon: 'trending-up', value: fmt.signedUsd(value != null && cost != null ? value - cost : null), valueClass: tone(value - cost), sub: p.length ? 'nicht realisiert' : 'Noch keine Daten', iconClass: 'bg-pos-soft text-pos' }),
+    ].join('');
+    dataTable('politics-table', {
+      title: 'Politik-Positionen', rows: p,
+      columns: [
+        { key: 'market', label: 'Markt', wrap: true, render: r => `<span class="text-ink">${esc(r.market)}</span>` },
+        { key: 'outcome', label: 'Seite' },
+        { key: 'entry', label: 'Einstieg', align: 'right', render: r => fmt.price(r.entry) },
+        { key: 'current', label: 'Aktuell', align: 'right', render: r => `<span class="${tone(r.current - r.entry)}">${fmt.price(r.current)}</span>` },
+        { key: 'shares', label: 'Shares', align: 'right', render: r => fmt.num(r.shares) },
+        { key: 'cost', label: 'Kosten', align: 'right', render: r => fmt.usd(r.cost) },
+        { key: 'take_profit', label: 'Gewinnziel', align: 'right', render: r => fmt.price(r.take_profit) },
+      ],
+      empty: ['landmark', 'Keine Politik-Positionen', 'Polymarket meldet derzeit keine offenen Politik-Positionen.'],
+    });
+  },
+
+  async positions() {
+    $('#positions-table').innerHTML ||= tableSkeleton();
+    const { positions } = await api('api/positions');
+    dataTable('positions-table', {
+      title: 'Offene Positionen', rows: positions, filters: catFilter(positions), defaultSort: 'value', defaultDir: -1,
+      columns: [
+        { key: 'market', label: 'Markt', wrap: true, render: r => `<span class="text-ink">${esc(r.market)}</span>${r.redeemable ? ' ' + badge('badge-pos', 'einlösbar') : ''}`, text: r => r.market },
+        { key: 'wallet', label: 'Wallet', render: r => walletBadge(r.wallet) },
+        { key: 'category', label: 'Kategorie', render: r => esc(catLabel[r.category] || r.category) },
+        { key: 'outcome', label: 'Seite' },
+        { key: 'shares', label: 'Shares', align: 'right', render: r => fmt.num(r.shares) },
+        { key: 'entry', label: 'Einstieg', align: 'right', render: r => fmt.price(r.entry) },
+        { key: 'current', label: 'Aktuell', align: 'right', render: r => fmt.price(r.current) },
+        { key: 'value', label: 'Wert', align: 'right', render: r => fmt.usd(r.value) },
+        { key: 'pnl', label: 'Gewinn', align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
+      ],
+      empty: ['wallet', 'Keine offenen Positionen', 'Polymarket meldet derzeit keine offenen Positionen auf Deposit- oder Proxy-Wallet.'],
+    });
+  },
+
+  async history() {
+    $('#history-table').innerHTML ||= tableSkeleton();
+    const { trades } = await api('api/history');
+    const by = {};
+    for (const t of trades) by[t.category] = (by[t.category] || 0) + (Number(t.pnl) || 0);
+    const keys = Object.keys(by);
+    renderChart('history-chart', keys.length ? () => ({
+      type: 'bar', yBeginAtZero: true,
+      data: { labels: keys.map(k => catLabel[k] || k), datasets: [{ data: keys.map(k => by[k]), backgroundColor: keys.map(k => by[k] >= 0 ? cssVar('--pos') : cssVar('--neg')), borderRadius: 6, maxBarThickness: 56 }] },
+    }) : null, ['bar-chart-3', 'Noch keine abgeschlossenen Trades', 'Hier erscheint der Gewinn je Kategorie.']);
+    dataTable('history-table', {
+      title: 'Abgeschlossene Trades', rows: trades, defaultSort: 'closed_at', defaultDir: -1,
+      filters: { options: [['ALL', 'Alle'], ['WIN', 'Gewonnen'], ['LOSS', 'Verloren'], ...catFilter(trades).options.slice(1)], test: (r, f) => f === 'WIN' || f === 'LOSS' ? r.result === f : r.category === f },
+      pageSize: 15,
+      columns: [
+        { key: 'closed_at', label: 'Geschlossen', render: r => fmt.dt(r.closed_at) },
+        { key: 'category', label: 'Kategorie', render: r => esc(catLabel[r.category] || r.category) },
+        { key: 'market', label: 'Markt', wrap: true, render: r => `<span class="text-ink">${esc(r.market)}</span> <span class="text-muted">· ${esc(r.outcome || '')}</span>`, text: r => `${r.market} ${r.outcome || ''}` },
+        { key: 'wallet', label: 'Wallet', render: r => walletBadge(r.wallet) },
+        { key: 'shares', label: 'Shares', align: 'right', render: r => fmt.num(r.shares) },
+        { key: 'entry', label: 'Einstieg', align: 'right', render: r => fmt.price(r.entry) },
+        { key: 'exit', label: 'Ausstieg', align: 'right', render: r => fmt.price(r.exit) },
+        { key: 'pnl', label: 'Gewinn', align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
+        { key: 'result', label: 'Ergebnis', render: r => r.result === 'WIN' ? badge('badge-pos', 'Gewonnen') : r.result === 'LOSS' ? badge('badge-neg', 'Verloren') : badge('badge-neutral', r.result || 'offen') },
+      ],
+      empty: ['history', 'Noch keine Trades', 'Abgeschlossene Trades aus Tennis, Fußball und Politik erscheinen hier.'],
+    });
+  },
+
+  async logs() {
+    const level = $('#page-logs .pill.active').dataset.level;
+    const { lines } = await api(`api/logs?level=${level}`);
+    const box = $('#logs-box');
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    const cls = { ERROR: 'text-neg', WARN: 'text-warn', INFO: 'text-ink-2', DEBUG: 'text-muted' };
+    box.innerHTML = lines.length
+      ? lines.map(l => `<div class="${cls[l.level] || ''} whitespace-pre">${esc(l.text)}</div>`).join('')
+      : emptyState('scroll-text', 'Keine Log-Einträge', 'Für diesen Filter gibt es noch keine Einträge.');
+    if (atBottom) box.scrollTop = box.scrollHeight;
+    icons();
+  },
+
+  async jobs() {
+    const d = await api('api/jobs');
+    const every = s => s % 3600 === 0 ? `alle ${s / 3600} h` : s % 60 === 0 ? `alle ${s / 60} min` : `alle ${s} s`;
+    const row = (k, v) => `<div class="flex justify-between gap-4 text-sm py-1"><span class="text-muted shrink-0">${k}</span><span class="text-ink text-right">${v}</span></div>`;
+    const state = j => !j.enabled ? badge('badge-neutral', 'Aus')
+      : j.last_start && !j.last_finish ? badge('badge-warn', 'Läuft…')
+      : j.last_ok === false ? badge('badge-neg', 'Fehler')
+      : j.last_ok ? badge('badge-pos', 'OK') : badge('badge-neutral', 'Noch nicht gelaufen');
+    const mode = live => modeBadge(live ? 'LIVE' : 'DRY');   // same look as the scanners' mode
+    $('#jobs-cards').innerHTML = d.jobs.length ? d.jobs.map(j => `<div class="card p-6">
+        <div class="flex items-center justify-between gap-2"><h2 class="font-semibold font-mono">${esc(j.name)}</h2><div class="flex gap-1.5">${mode(j.live)}${state(j)}</div></div>
+        <p class="text-sm text-ink-2 mt-1">${esc(j.description)}</p>
+        <div class="mt-3">
+          ${row('Rhythmus', every(j.every_sec) + (j.then_jobs?.length ? ` → danach ${esc(j.then_jobs.join(', '))}` : ''))}
+          ${row('Letzter Lauf', fmt.ago(j.last_start))}
+          ${row('Ergebnis', j.last_ok === false ? `<span class="text-neg" title="${esc(j.last_error)}">${esc(String(j.last_error || '').slice(0, 80))}</span>` : esc(j.last_summary || '—'))}
+          ${row('Nächster Lauf', j.enabled ? (j.next_run ? fmt.dt(j.next_run) : 'sofort') : '—')}
+          ${row('Fehler (24 h)', j.fails_24h ? `<span class="text-neg">${j.fails_24h}</span>` : '0')}
+        </div></div>`).join('')
+      : `<div class="card md:col-span-2 xl:col-span-3">${emptyState('timer-off', 'Keine Jobs', d.error || 'Der Worker hat sich noch nicht gemeldet.')}</div>`;
+    dataTable('jobs-runs', {
+      title: 'Letzte Läufe', rows: d.runs, pageSize: 15, defaultSort: 'started_at', defaultDir: -1,
+      empty: ['history', 'Noch keine Läufe', 'Sobald der Worker Jobs ausführt, erscheinen sie hier.'],
+      filters: { options: [['ALL', 'Alle'], ['OK', 'OK'], ['FAIL', 'Fehler']], test: (r, f) => f === 'OK' ? r.ok === true : r.ok === false },
+      columns: [
+        { key: 'started_at', label: 'Start', render: r => fmt.dt(r.started_at), text: r => fmt.dt(r.started_at) },
+        { key: 'job', label: 'Job', render: r => `<span class="font-mono">${esc(r.job)}</span>` },
+        { key: 'trigger', label: 'Auslöser', render: r => esc({ schedule: 'Zeitplan', chain: 'Kette', manual: 'von Hand' }[r.trigger] || r.trigger) },
+        { key: 'live', label: 'Modus', render: r => mode(r.live), sortValue: r => r.live ? 1 : 0 },
+        { key: 'secs', label: 'Dauer', align: 'right', render: r => r.finished_at ? `${nf(0).format(r.secs)} s` : 'läuft…' },
+        { key: 'ok', label: 'Status', render: r => r.ok === null ? badge('badge-warn', 'Läuft') : r.ok ? badge('badge-pos', 'OK') : badge('badge-neg', 'Fehler'), sortValue: r => r.ok ? 1 : 0 },
+        { key: 'summary', label: 'Bericht', wrap: true, render: r => r.ok === false ? `<span class="text-neg">${esc(r.error)}</span>` : esc(r.summary || '—'), text: r => r.summary || r.error || '' },
+      ],
+    });
+  },
+
+  async status() {
+    const s = await api('api/status');
+    const used = (d) => d.total ? 1 - d.free / d.total : null;
+    const bar = (frac) => `<div class="w-full bg-elevated rounded-full h-2 mt-3"><div class="h-2 rounded-full transition-all duration-500 ${frac > 0.9 ? 'bg-neg' : frac > 0.75 ? 'bg-warn' : 'bg-accent'}" style="width:${Math.round((frac || 0) * 100)}%"></div></div>`;
+    const row = (k, v) => `<div class="flex justify-between gap-4 text-sm py-1"><span class="text-muted">${k}</span><span class="text-ink num text-right">${v}</span></div>`;
+    const rk = await api('api/rankings').catch(() => ({ tours: [] }));
+    const rkRow = t => {
+      const days = t.uploaded_at ? (Date.now() - new Date(t.uploaded_at).getTime()) / 86400000 : null;
+      const stand = !t.uploaded_at ? '<span class="text-warn">fehlt</span>' : `<span class="${days > 8 ? 'text-warn' : ''}" title="${esc(t.filename || '')}">${fmt.dt(t.uploaded_at)}</span>`;
+      return row(t.tour.toUpperCase(), `${fmt.num(t.players)} Spieler · ${stand}`);
+    };
+    const rkOld = rk.tours.some(t => !t.uploaded_at || (Date.now() - new Date(t.uploaded_at).getTime()) / 86400000 > 8);
+    $('#status-cards').innerHTML = [
+      `<div class="card p-6" id="convert-card">${convertCardSkeleton()}</div>`,
+      `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Tennis-Ranglisten</h2>${rkOld ? badge('badge-warn', 'Hochladen') : badge('badge-pos', 'Aktuell')}</div>
+        <div class="mt-3">${rk.tours.map(rkRow).join('')}</div>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <label class="btn cursor-pointer"><i data-lucide="upload" class="w-4 h-4"></i>ATP-PDF<input type="file" accept="application/pdf,.pdf" class="hidden" data-rank-upload="atp"></label>
+          <label class="btn cursor-pointer"><i data-lucide="upload" class="w-4 h-4"></i>WTA-PDF<input type="file" accept="application/pdf,.pdf" class="hidden" data-rank-upload="wta"></label>
+        </div>
+        <p class="text-xs text-muted mt-2">ATP: singles_entry_numerical.pdf · WTA: Singles_Numeric.pdf — jeden Dienstag.</p>
+        <p id="rank-msg" class="text-sm mt-2 hidden"></p></div>`,
+      `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Dashboard-Server</h2>${badge('badge-pos', 'Läuft')}</div>
+        <div class="mt-3">${row('Laufzeit', fmt.duration(s.server.uptime))}${row('Node.js', esc(s.server.node))}${row('Rechner', esc(s.server.host))}${row('Modus', 'nur lesend')}</div></div>`,
+      `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Lokale Festplatte</h2>${used(s.disk) > 0.9 ? badge('badge-neg', 'Fast voll') : badge('badge-pos', 'OK')}</div>
+        ${bar(used(s.disk))}<div class="mt-3">${row('Frei', fmt.bytes(s.disk.free))}${row('Gesamt', fmt.bytes(s.disk.total))}${row('Arbeitsspeicher frei', fmt.bytes(s.memory.free))}</div></div>`,
+      `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Netzlaufwerk /mnt/abf24</h2>${s.share.mounted ? badge('badge-pos', 'Eingebunden') : badge('badge-neg', 'Nicht eingebunden')}</div>
+        ${bar(used(s.share))}<div class="mt-3">${row('Frei', fmt.bytes(s.share.free))}${row('Gesamt', fmt.bytes(s.share.total))}${row('Logs', 'logs/vps-debian13')}</div></div>`,
+      `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Wallets (pUSD)</h2>${s.wallets ? badge('badge-pos', 'Gelesen') : badge('badge-neutral', 'Noch keine Daten')}</div>
+        <div class="mt-3">${s.wallets ? row(`Deposit <span class="text-muted">${shortAddr(s.wallets.deposit?.address)}</span>`, fmt.usd(s.wallets.deposit?.pusd)) + (s.wallets.proxy ? row(`Proxy <span class="text-muted">${shortAddr(s.wallets.proxy.address)}</span>`, fmt.usd(s.wallets.proxy.pusd)) : '') + row('Stand', fmt.ago(s.wallets.updated)) : row('Stand', '—')}</div></div>`,
+      `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Polymarket-Abruf</h2>${!s.collector ? badge('badge-neutral', 'Startet…') : Object.values(s.collector.jobs).every(j => j.ok) ? badge('badge-pos', 'OK') : badge('badge-warn', 'Teilweise Fehler')}</div>
+        <div class="mt-3">${[['live', 'Guthaben & Positionen'], ['pnl', 'Gewinn-Verlauf'], ['history', 'Historie']].map(([k, l]) => {
+          const j = s.collector?.jobs?.[k];
+          return row(l, !j ? 'ausstehend' : j.running ? 'läuft…' : j.ok ? fmt.ago(j.last_success) : `<span class="text-neg" title="${esc(j.error)}">Fehler ${fmt.ago(j.last_error)}</span>`);
+        }).join('')}</div></div>`,
+      ...s.bots.map(b => `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">${esc(catLabel[b.id])}-Scanner</h2>${b.last_run ? modeBadge(b.mode) : badge('badge-neutral', 'Nicht eingerichtet')}</div>
+        <div class="mt-3">${row('Letzter Lauf', fmt.ago(b.last_run))}${row('Meldung', esc(b.message || '—'))}</div></div>`),
+    ].join('');
+    $$('[data-rank-upload]').forEach(inp => inp.onchange = () => uploadRankings(inp));
+    loadConvert();
+    icons();
+  },
+};
+
+async function renderSignalStats(sport) {
+  const st = await api(`api/signals/stats?sport=${sport}`);
+  const head = ['Strategie', 'Signale', 'Entschieden', 'Trefferquote', 'Ø Preis', `Papier-Gewinn (${st.shares} Shares)`, 'Rendite'];
+  $(`#${sport}-stats`).innerHTML = `<div class="card overflow-hidden">
+    <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-semibold">Auswertung im Papiermodus</h2>
+      <span class="text-xs text-muted">Jedes Kaufsignal so gerechnet, als wären ${st.shares} Shares zum Signalpreis gekauft worden. Trefferquote über dem Ø Preis = Gewinn.</span>
+    </div>
+    <div class="overflow-x-auto"><table class="w-full text-sm">
+      <thead><tr>${head.map((h, i) => `<th class="th ${i ? 'text-right' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${st.stats.map(x => `<tr class="hover:bg-elevated/60">
+        <td class="td ${/^(A|B) \(/.test(x.label) ? 'font-semibold text-ink' : 'text-ink-2'}">${esc(x.label)}</td>
+        <td class="td text-right num">${fmt.num(x.signals)}</td>
+        <td class="td text-right num">${fmt.num(x.resolved)}${x.resolved ? ` <span class="text-muted">(${x.wins}/${x.losses})</span>` : ''}</td>
+        <td class="td text-right num ${x.hit !== null && x.avg_price !== null ? (x.hit > x.avg_price ? 'text-pos' : 'text-neg') : ''}">${fmt.pct(x.hit)}</td>
+        <td class="td text-right num">${fmt.price(x.avg_price)}</td>
+        <td class="td text-right num ${tone(x.pnl)}">${fmt.signedUsd(x.pnl)}</td>
+        <td class="td text-right num ${tone(x.roi)}">${fmt.signedPct(x.roi)}</td></tr>`).join('')}</tbody>
+    </table></div></div>`;
+}
+
+// ── USDC.e → pUSD (on demand; the worker runs it, the dashboard only queues and shows the log) ──
+const convertCardSkeleton = () => `<h2 class="font-semibold">USDC.e → pUSD</h2><p class="text-sm text-muted mt-2">lädt …</p>`;
+let convertPoll = null;
+async function loadConvert() {
+  const el = $('#convert-card');
+  if (!el) return;
+  const d = await api('api/convert').catch(() => null);
+  if (!d) { el.innerHTML = `<h2 class="font-semibold">USDC.e → pUSD</h2><p class="text-sm text-neg mt-2">Status nicht lesbar.</p>`; return; }
+  const q = d.request, busy = q && (q.status === 'pending' || q.status === 'running');
+  const st = !q ? '' : busy ? badge('badge-warn', q.status === 'pending' ? 'wartet auf Worker' : 'läuft')
+    : q.status === 'done' ? badge('badge-pos', 'fertig') : badge('badge-neg', 'Fehler');
+  const can = !busy && d.usdce !== null && d.usdce >= 0.1;
+  const row = (k, v) => `<div class="flex justify-between gap-4 text-sm py-1"><span class="text-muted">${k}</span><span class="text-ink num text-right">${v}</span></div>`;
+  el.innerHTML = `<div class="flex items-center justify-between"><h2 class="font-semibold">USDC.e → pUSD</h2>${st}</div>
+    <div class="mt-3">${row('USDC.e (Deposit Wallet)', d.usdce === null ? '—' : fmt.usd(d.usdce))}${row('pUSD (Deposit Wallet)', d.pusd === null ? '—' : fmt.usd(d.pusd))}</div>
+    <button id="convert-btn" class="btn mt-4 ${can ? '' : 'opacity-50 cursor-not-allowed'}" ${can ? '' : 'disabled'}>
+      <i data-lucide="repeat" class="w-4 h-4"></i>${busy ? 'Läuft …' : 'Jetzt umwandeln'}</button>
+    <p class="text-xs text-muted mt-2">Wandelt das ganze USDC.e in pUSD um (gasfrei, bleibt im selben Wallet). Nur auf Knopfdruck.</p>
+    ${q ? `<div class="mt-4"><div class="text-xs text-muted mb-1">Letzter Lauf · ${fmt.dt(q.requested_at)}${q.summary ? ' · ' + esc(q.summary) : ''}</div>
+      <pre id="convert-log" class="text-xs bg-page border border-line rounded-lg p-3 max-h-64 overflow-auto whitespace-pre-wrap break-all">${esc(q.log || (busy ? 'warte auf den Worker …' : '—'))}</pre></div>` : ''}`;
+  const btn = $('#convert-btn');
+  if (btn && can) btn.onclick = async () => {
+    if (!confirm(`${fmt.usd(d.usdce)} USDC.e jetzt in pUSD umwandeln?`)) return;
+    btn.disabled = true;
+    const res = await fetch('api/convert', { method: 'POST', credentials: 'same-origin' });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok || !r.ok) alert(r.message || 'Fehler beim Starten');
+    loadConvert();
+  };
+  const pre = $('#convert-log'); if (pre) pre.scrollTop = pre.scrollHeight;
+  icons();
+  clearTimeout(convertPoll);
+  if (busy) convertPoll = setTimeout(loadConvert, 2000);
+}
+
+async function uploadRankings(inp) {
+  const file = inp.files?.[0], tour = inp.dataset.rankUpload, msg = $('#rank-msg');
+  if (!file) return;
+  msg.className = 'text-sm mt-2 text-ink-2'; msg.textContent = `${tour.toUpperCase()}-Rangliste wird gelesen…`;
+  try {
+    const res = await fetch(`api/rankings/upload?tour=${tour}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/pdf' }, credentials: 'same-origin' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !d.ok) throw new Error(d.message || d.error || res.statusText);
+    msg.className = 'text-sm mt-2 text-pos';
+    msg.textContent = `${tour.toUpperCase()}: ${fmt.num(d.count)} Spieler übernommen (${d.top.join(', ')})`;
+    setTimeout(() => load('status'), 2500);
+  } catch (e) {
+    msg.className = 'text-sm mt-2 text-neg'; msg.textContent = `Fehler: ${e.message}`;
+  }
+  inp.value = '';
+}
+
+// ── Navigation & refresh ─────────────────────────────────────────────────────
+async function load(page = currentPage) {
+  const btn = $('#refresh-btn');
+  btn.classList.add('animate-spin');
+  try {
+    await pages[page]();
+    lastUpdate = Date.now();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      const target = $(`#page-${page} > div:last-child`) || $(`#page-${page}`);
+      target.innerHTML = `<div class="card">${errorState(e)}</div>`;
+    }
+  } finally {
+    btn.classList.remove('animate-spin');
+    icons();
+  }
+}
+
+function route() {
+  let page = location.hash.slice(1) || 'overview';
+  if (!pages[page] || (page === 'politics' && !config.politicsActive)) page = 'overview';
+  currentPage = page;
+  $$('.page').forEach(p => p.classList.toggle('hidden', p.id !== `page-${page}`));
+  $$('#nav .nav-item').forEach(a => { a.classList.toggle('active', a.dataset.page === page); a.toggleAttribute('aria-current', a.dataset.page === page); });
+  $('#page-title').textContent = $(`#page-${page}`).dataset.title;
+  document.title = `${$(`#page-${page}`).dataset.title} · poly-sports`;
+  closeSidebar();
+  load(page);
+}
+
+function tickUpdated() {
+  const el = $('#updated');
+  if (!lastUpdate) { el.innerHTML = ''; return; }
+  const s = Math.round((Date.now() - lastUpdate) / 1000);
+  el.innerHTML = `<span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-pos opacity-60"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-pos"></span></span>
+    <span class="hidden sm:inline">Aktualisiert vor ${s} s</span>`;
+}
+
+const openSidebar = () => { $('#sidebar').classList.remove('-translate-x-full'); $('#backdrop').classList.remove('hidden'); };
+const closeSidebar = () => { $('#sidebar').classList.add('-translate-x-full'); $('#backdrop').classList.add('hidden'); };
+
+// ── Login ────────────────────────────────────────────────────────────────────
+function showLogin() {
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+  $('#login-pw').focus();
+}
+
+async function start() {
+  config = await api('api/config');
+  $('[data-page="politics"]').classList.toggle('hidden', !config.politicsActive);
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  route();
+}
+
+$('#login-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const msg = $('#login-msg');
+  msg.classList.add('hidden');
+  try {
+    await api('api/login', { method: 'POST', body: JSON.stringify({ password: $('#login-pw').value }) });
+    $('#login-pw').value = '';
+    await start();
+  } catch (err) {
+    msg.textContent = err.message || 'Anmeldung fehlgeschlagen.';
+    msg.classList.remove('hidden');
+  }
+};
+
+$('#logout-btn').onclick = async () => { await api('api/logout', { method: 'POST' }).catch(() => {}); showLogin(); };
+$('#theme-btn').onclick = () => {
+  const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('ps-theme', t);
+  load();  // redraw charts with new colours
+};
+$('#refresh-btn').onclick = () => load();
+$('#menu-btn').onclick = openSidebar;
+$('#backdrop').onclick = closeSidebar;
+$$('#page-logs .pill').forEach(b => b.onclick = () => {
+  $$('#page-logs .pill').forEach(x => x.classList.toggle('active', x === b));
+  load('logs');
+});
+window.addEventListener('hashchange', route);
+setInterval(tickUpdated, 1000);
+setInterval(() => { if (!document.hidden && !$('#app').classList.contains('hidden')) load(); }, REFRESH_MS);
+
+icons();
+(async () => {
+  try {
+    const { ok } = await api('api/auth');
+    ok ? start() : showLogin();
+  } catch { showLogin(); }
+})();

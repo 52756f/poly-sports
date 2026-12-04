@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>poly-sports</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23192c46'/><circle cx='16' cy='16' r='8' fill='none' stroke='%2343cae7' stroke-width='3'/></svg>">
+<script>document.documentElement.dataset.theme = localStorage.getItem('ps-theme') || 'dark';</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="min-h-screen">
+
+<!-- ── Login ─────────────────────────────────────────────────────────────── -->
+<div id="login" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-page p-4">
+  <form id="login-form" class="card w-full max-w-sm p-8 space-y-5">
+    <div class="flex items-center gap-3">
+      <span class="w-10 h-10 rounded-lg bg-accent-soft text-accent flex items-center justify-center"><i data-lucide="trophy" class="w-5 h-5"></i></span>
+      <div>
+        <h1 class="text-lg font-semibold">poly-sports</h1>
+        <p class="text-xs text-muted">Dashboard · nur lesend</p>
+      </div>
+    </div>
+    <label class="block space-y-1.5">
+      <span class="text-sm text-ink-2">Passwort</span>
+      <input id="login-pw" type="password" autocomplete="current-password" required class="input w-full">
+    </label>
+    <p id="login-msg" class="text-sm text-neg hidden" role="alert"></p>
+    <button class="btn btn-primary w-full justify-center py-2">Anmelden</button>
+  </form>
+</div>
+
+<div id="app" class="hidden flex h-screen">
+  <!-- ── Sidebar ─────────────────────────────────────────────────────────── -->
+  <div id="backdrop" class="hidden fixed inset-0 z-30 bg-black/50 md:hidden"></div>
+  <aside id="sidebar" class="fixed md:static z-40 inset-y-0 left-0 -translate-x-full md:translate-x-0 transition-transform
+      w-64 md:w-16 lg:w-64 shrink-0 bg-surface border-r border-line flex flex-col">
+    <div class="h-16 flex items-center gap-3 px-5 md:px-0 md:justify-center lg:px-5 lg:justify-start border-b border-line">
+      <span class="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0"><i data-lucide="trophy" class="w-4 h-4"></i></span>
+      <span class="font-semibold text-ink md:hidden lg:inline">poly-sports</span>
+    </div>
+    <nav id="nav" class="flex-1 py-4 px-3 md:px-2 lg:px-3 space-y-1 overflow-y-auto" aria-label="Hauptnavigation">
+      <a href="#overview"  data-page="overview"  class="nav-item" title="Übersicht"><i data-lucide="layout-dashboard" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Übersicht</span></a>
+      <a href="#tennis"    data-page="tennis"    class="nav-item" title="Tennis"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis</span></a>
+      <a href="#football"  data-page="football"  class="nav-item" title="Fußball"><i data-lucide="goal" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Fußball</span></a>
+      <a href="#scalper"   data-page="scalper"   class="nav-item" title="Wetter-Scalper"><i data-lucide="cloud-sun" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Wetter-Scalper</span></a>
+      <a href="#politics"  data-page="politics"  class="nav-item hidden" title="Politik"><i data-lucide="landmark" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Politik</span></a>
+      <a href="#positions" data-page="positions" class="nav-item" title="Positionen"><i data-lucide="wallet" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Positionen</span></a>
+      <a href="#history"   data-page="history"   class="nav-item" title="Historie"><i data-lucide="history" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Historie</span></a>
+      <div class="nav-section md:hidden lg:block">System</div>
+      <div class="hidden md:block lg:hidden border-t border-line my-3"></div>
+      <a href="#logs"      data-page="logs"      class="nav-item" title="Logs"><i data-lucide="scroll-text" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Logs</span></a>
+      <a href="#jobs"      data-page="jobs"      class="nav-item" title="Jobs"><i data-lucide="timer" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Jobs</span></a>
+      <a href="#status"    data-page="status"    class="nav-item" title="Status"><i data-lucide="activity" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Status</span></a>
+    </nav>
+    <div class="p-3 border-t border-line space-y-1">
+      <button id="theme-btn" class="nav-item w-full" title="Hell/Dunkel"><i data-lucide="sun-moon" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Hell / Dunkel</span></button>
+      <button id="logout-btn" class="nav-item w-full" title="Abmelden"><i data-lucide="log-out" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Abmelden</span></button>
+    </div>
+  </aside>
+
+  <!-- ── Main ────────────────────────────────────────────────────────────── -->
+  <main class="flex-1 min-w-0 overflow-y-auto">
+    <header class="h-16 bg-surface/90 backdrop-blur border-b border-line flex items-center justify-between gap-4 px-4 md:px-6 sticky top-0 z-20">
+      <div class="flex items-center gap-3 min-w-0">
+        <button id="menu-btn" class="md:hidden btn px-2" aria-label="Menü öffnen"><i data-lucide="menu" class="w-5 h-5"></i></button>
+        <h1 id="page-title" class="text-lg font-semibold truncate">Übersicht</h1>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="badge badge-warn hidden sm:inline-flex" title="Version 1 zeigt nur an, keine Orders">Nur lesend</span>
+        <span id="updated" class="text-xs text-muted flex items-center gap-1.5 num"></span>
+        <button id="refresh-btn" class="btn px-2" title="Aktualisieren"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>
+      </div>
+    </header>
+
+    <div class="p-4 md:p-6 max-w-[1440px] mx-auto">
+
+      <!-- Übersicht -->
+      <section id="page-overview" data-title="Übersicht" class="page space-y-6">
+        <div id="kpis" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6"></div>
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 md:gap-6">
+          <div class="card p-6 xl:col-span-2">
+            <h2 class="font-semibold">Gewinn/Verlust der letzten 30 Tage (USDC)</h2>
+            <div id="pnl-chart" class="mt-4 h-64"></div>
+          </div>
+          <div class="card p-6">
+            <h2 class="font-semibold">Bots</h2>
+            <div id="bots" class="mt-4 space-y-3"></div>
+          </div>
+        </div>
+        <div id="overview-signals"></div>
+      </section>
+
+      <!-- Tennis -->
+      <section id="page-tennis" data-title="Tennis" class="page hidden space-y-6">
+        <div id="tennis-stats"></div>
+        <div id="tennis-table"></div>
+      </section>
+
+      <!-- Fußball -->
+      <section id="page-football" data-title="Fußball" class="page hidden space-y-6">
+        <div id="football-stats"></div>
+        <div id="football-table"></div>
+      </section>
+
+      <!-- Wetter-Scalper (ScalperV2, /root/scalperv2) -->
+      <section id="page-scalper" data-title="Wetter-Scalper" class="page hidden space-y-6">
+        <div id="scalper-kpis" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6"></div>
+        <div id="scalper-cities" class="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6"></div>
+        <div id="scalper-phase"></div>
+        <div id="scalper-decisions"></div>
+        <div id="scalper-positions"></div>
+        <div id="scalper-collapses"></div>
+      </section>
+
+      <!-- Politik (befristet) -->
+      <section id="page-politics" data-title="Politik" class="page hidden space-y-6">
+        <div class="card p-4 flex items-center gap-3 text-sm">
+          <i data-lucide="calendar-clock" class="w-5 h-5 text-warn shrink-0"></i>
+          <span>Politik wird nur noch bis <strong id="politics-until" class="text-ink"></strong> angezeigt. Danach verschwindet die Seite.</span>
+        </div>
+        <div id="politics-kpis" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6"></div>
+        <div id="politics-table"></div>
+      </section>
+
+      <!-- Positionen -->
+      <section id="page-positions" data-title="Positionen" class="page hidden space-y-6">
+        <div id="positions-table"></div>
+      </section>
+
+      <!-- Historie -->
+      <section id="page-history" data-title="Historie" class="page hidden space-y-6">
+        <div class="card p-6">
+          <h2 class="font-semibold">Gewinn/Verlust je Kategorie (USDC)</h2>
+          <div id="history-chart" class="mt-4 h-64"></div>
+        </div>
+        <div id="history-table"></div>
+      </section>
+
+      <!-- Logs -->
+      <section id="page-logs" data-title="Logs" class="page hidden space-y-4">
+        <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Log-Level">
+          <button class="pill active" data-level="ALL">Alle</button>
+          <button class="pill" data-level="INFO">Info</button>
+          <button class="pill" data-level="WARN">Warnung</button>
+          <button class="pill" data-level="ERROR">Fehler</button>
+        </div>
+        <div id="logs-box" class="card p-4 font-mono text-xs leading-relaxed overflow-x-auto max-h-[70vh] overflow-y-auto"></div>
+      </section>
+
+      <!-- Jobs -->
+      <section id="page-jobs" data-title="Jobs" class="page hidden space-y-6">
+        <div id="jobs-cards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6"></div>
+        <div id="jobs-runs"></div>
+      </section>
+
+      <!-- Status -->
+      <section id="page-status" data-title="Status" class="page hidden space-y-6">
+        <div id="status-cards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6"></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script src="vendor/lucide.min.js"></script>
+<script src="vendor/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

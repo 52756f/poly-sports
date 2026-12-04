@@ -1,0 +1,97 @@
+/* Tailwind input. Build: npm run build:css (in poly-sports/dashboard) */
+@import "tailwindcss";
+@source "../public";
+
+/* Theme toggle via data-theme on <html> */
+@custom-variant light (&:where([data-theme=light], [data-theme=light] *));
+
+/* Navy dark (default) */
+:root {
+  --bg-base: #0f1f37;
+  --bg-surface: #192c46;
+  --bg-elevated: #263854;
+  --border: #374863;
+  --text: #eef2f9;
+  --text-2: #b4bfce;
+  --muted: #7f8da2;
+  --accent: #43cae7;
+  --accent-soft: rgb(67 202 231 / 0.14);
+  --pos: #52cd86;
+  --pos-soft: rgb(82 205 134 / 0.14);
+  --neg: #f66d67;
+  --neg-soft: rgb(246 109 103 / 0.14);
+  --warn: #f3b94c;
+  --warn-soft: rgb(243 185 76 / 0.14);
+  --chart-1: #43cae7; --chart-2: #52cd86; --chart-3: #f3b94c; --chart-4: #f08bc0; --chart-5: #a99af5;
+  color-scheme: dark;
+}
+
+/* Light */
+:root[data-theme=light] {
+  --bg-base: #f3f6fb;
+  --bg-surface: #ffffff;
+  --bg-elevated: #e9eef6;
+  --border: #d6deea;
+  --text: #0f1f37;
+  --text-2: #33435c;
+  --muted: #5f6e86;
+  --accent: #0b7894;
+  --accent-soft: rgb(11 120 148 / 0.10);
+  --pos: #16803f;
+  --pos-soft: rgb(22 128 63 / 0.10);
+  --neg: #c23b33;
+  --neg-soft: rgb(194 59 51 / 0.10);
+  --warn: #a8670b;
+  --warn-soft: rgb(168 103 11 / 0.12);
+  --chart-1: #0b7894; --chart-2: #16803f; --chart-3: #c98a12; --chart-4: #c2417f; --chart-5: #6b56d6;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-page: var(--bg-base);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-ink-2: var(--text-2);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-pos: var(--pos);
+  --color-pos-soft: var(--pos-soft);
+  --color-neg: var(--neg);
+  --color-neg-soft: var(--neg-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@layer base {
+  html { font-size: 14px; }
+  body { @apply bg-page text-ink-2 antialiased; }
+  h1, h2, h3 { @apply text-ink; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+@layer components {
+  .card { @apply bg-surface border border-line rounded-xl; }
+  .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+  .nav-item { @apply flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-ink-2 hover:bg-elevated hover:text-ink transition-colors; }
+  .nav-item.active { @apply bg-elevated text-ink font-medium; box-shadow: inset 3px 0 0 var(--accent); }
+  .nav-section { @apply pt-4 pb-1 px-3 text-xs font-semibold text-muted uppercase tracking-wider; }
+  .badge { @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap; }
+  .badge::before { content: ""; @apply w-1.5 h-1.5 rounded-full bg-current; }
+  .badge-pos { @apply bg-pos-soft text-pos; }
+  .badge-neg { @apply bg-neg-soft text-neg; }
+  .badge-warn { @apply bg-warn-soft text-warn; }
+  .badge-info { @apply bg-accent-soft text-accent; }
+  .badge-neutral { @apply bg-elevated text-muted; }
+  .btn { @apply inline-flex items-center gap-1.5 text-sm border border-line rounded-lg px-3 py-1.5 text-ink-2 hover:bg-elevated hover:text-ink transition-colors disabled:opacity-40 disabled:pointer-events-none; }
+  .btn-primary { @apply bg-accent text-page border-transparent font-medium hover:bg-accent hover:text-page hover:opacity-90; }
+  .input { @apply text-sm bg-page border border-line rounded-lg px-3 py-1.5 text-ink placeholder:text-muted focus:border-accent focus:outline-none; }
+  .pill { @apply text-sm px-3 py-1 rounded-full text-ink-2 hover:bg-elevated hover:text-ink; }
+  .pill.active { @apply bg-accent-soft text-accent font-medium; }
+  .th { @apply px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider text-left whitespace-nowrap select-none; }
+  .td { @apply px-4 py-3 whitespace-nowrap; }
+  .skeleton { @apply rounded bg-elevated animate-pulse; }
+}

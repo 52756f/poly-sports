@@ -1,0 +1,504 @@
+// poly-sports dashboard server — read-only, no trading actions.
+// Node 24, no framework. Start: node server.mjs  (settings in ../.env)
+import http from 'node:http';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ENV_FILE = path.join(HERE, '..', '.env');
+if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+// All data comes from the shared DB (written by poly-sports-worker). Never load .env.trading here.
+if (!process.env.DATABASE_URL) { console.error('DATABASE_URL missing in poly-sports/.env'); process.exit(1); }
+const db = (await import('../lib/db.mjs')).sql;
+
+const PORT = Number(process.env.DASHBOARD_PORT || 5070);
+const HOST = process.env.DASHBOARD_HOST || '127.0.0.1';
+const PASSWORD = process.env.DASHBOARD_PASSWORD || '';
+const POLITICS_UNTIL = process.env.POLITICS_UNTIL || '2026-12-31';
+const SHARE = '/mnt/abf24';
+const LOG_DIR = process.env.LOG_DIR || `${SHARE}/logs/vps-debian13`;
+const LOG_FILE = path.join(LOG_DIR, 'poly-sports-dashboard.log');
+const PUBLIC_DIR = path.join(HERE, 'public');
+const SESSION_TTL = 7 * 24 * 3600 * 1000;
+const STARTED = Date.now();
+
+if (!PASSWORD) {
+  console.error('DASHBOARD_PASSWORD missing in poly-sports/.env');
+  process.exit(1);
+}
+
+// ── Logging ──────────────────────────────────────────────────────────────────
+function log(level, msg) {
+  const line = `[${new Date().toISOString()}] [${level}] ${msg}\n`;
+  process.stdout.write(line);
+  fs.appendFile(LOG_FILE, line, () => {});
+}
+
+// ── Sessions (DB table ps_sessions; only the sha256 of the token is stored) ──
+const sessions = new Map();   // token hash → expiry (ms); in-memory copy of ps_sessions
+const tokenHash = t => crypto.createHash('sha256').update(t).digest('hex');
+
+async function loadSessions() {
+  await db`DELETE FROM ps_sessions WHERE expires_at < now()`;
+  for (const r of await db`SELECT token_hash, expires_at FROM ps_sessions`) sessions.set(r.token_hash, r.expires_at.getTime());
+}
+async function addSession(token) {
+  const h = tokenHash(token), exp = Date.now() + SESSION_TTL;
+  await db`INSERT INTO ps_sessions (token_hash, expires_at) VALUES (${h}, ${new Date(exp)}) ON CONFLICT (token_hash) DO NOTHING`;
+  sessions.set(h, exp);
+}
+async function removeSession(token) {
+  const h = tokenHash(token);
+  sessions.delete(h);
+  await db`DELETE FROM ps_sessions WHERE token_hash = ${h}`;
+}
+
+function cookieToken(req) {
+  const m = /(?:^|;\s*)ps_session=([a-f0-9]{64})/.exec(req.headers.cookie || '');
+  return m ? m[1] : null;
+}
+
+function authed(req) {
+  const t = cookieToken(req);
+  return !!t && (sessions.get(tokenHash(t)) || 0) > Date.now();
+}
+
+// Login rate limit: 5 failures per IP → 15 min lockout.
+const fails = new Map();
+function locked(ip) {
+  const f = fails.get(ip);
+  if (!f) return false;
+  if (Date.now() - f.first > 15 * 60 * 1000) { fails.delete(ip); return false; }
+  return f.count >= 5;
+}
+
+function samePassword(a) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(PASSWORD).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+
+// ── Reverse proxy (Caddy on the same host) ───────────────────────────────────
+// Trust X-Forwarded-* only when the request comes from the local proxy.
+function fromLocalProxy(req) {
+  const a = req.socket.remoteAddress || '';
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+}
+function clientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (xff && fromLocalProxy(req)) return String(xff).split(',').pop().trim();
+  return req.socket.remoteAddress;
+}
+// Path prefix the proxy serves us under (Caddy sends X-Forwarded-Prefix: /dashboard).
+function cookiePath(req) {
+  const p = fromLocalProxy(req) ? String(req.headers['x-forwarded-prefix'] || '') : '';
+  return /^\/[A-Za-z0-9/_-]*$/.test(p) ? p : '/';
+}
+function viaHttpsProxy(req) {
+  return fromLocalProxy(req) && req.headers['x-forwarded-proto'] === 'https';
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+function send(res, status, body, headers = {}) {
+  const isJson = typeof body !== 'string' && !Buffer.isBuffer(body);
+  res.writeHead(status, {
+    'Content-Type': isJson ? 'application/json; charset=utf-8' : headers['Content-Type'] || 'text/plain',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...headers,
+  });
+  res.end(isJson ? JSON.stringify(body) : body);
+}
+
+async function readRaw(req, limit) {
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('Datei zu groß'), { status: 413 }); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req, limit = 10_000) {
+  let data = '';
+  for await (const chunk of req) {
+    data += chunk;
+    if (data.length > limit) throw new Error('body too large');
+  }
+  return data ? JSON.parse(data) : {};
+}
+
+// ── DB reads ─────────────────────────────────────────────────────────────────
+const N = v => (v === null || v === undefined ? null : Number(v));   // numeric columns arrive as strings
+const isoOrNull = d => (d ? new Date(d).toISOString() : null);
+
+async function positionRows(where = db``) {
+  const rows = await db`
+    SELECT p.*, w.label AS wallet_label FROM ps_positions p
+    LEFT JOIN ps_wallets w ON lower(w.address) = p.wallet
+    ${where} ORDER BY p.value DESC NULLS LAST`;
+  return rows.map(p => ({
+    market: p.market, slug: p.slug, event_slug: p.event_slug, category: p.category, outcome: p.outcome,
+    wallet: p.wallet_label || 'Proxy', shares: N(p.shares), entry: N(p.entry), current: N(p.current), value: N(p.value),
+    cost: N(p.cost), pnl: N(p.pnl), end_date: isoOrNull(p.end_date), redeemable: p.redeemable, take_profit: null,
+  }));
+}
+
+const RPC = 'https://polygon-bor-rpc.publicnode.com';
+const TOKENS = { usdce: '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174', pusd: '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' };
+async function erc20Balance(token, owner) {
+  const data = '0x70a08231' + owner.toLowerCase().replace(/^0x/, '').padStart(64, '0');   // balanceOf(owner)
+  const r = await fetch(RPC, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: token, data }, 'latest'] }) });
+  const j = await r.json();
+  return j.result ? Number(BigInt(j.result)) / 1e6 : null;
+}
+async function walletTokenBalances() {
+  const w = process.env.DEPOSIT_WALLET;
+  if (!w) return { usdce: null, pusd: null };
+  const [usdce, pusd] = await Promise.all([erc20Balance(TOKENS.usdce, w).catch(() => null), erc20Balance(TOKENS.pusd, w).catch(() => null)]);
+  return { usdce, pusd };
+}
+async function lastRequest(job) {
+  const [r] = await db`
+    SELECT q.id, q.status, q.requested_at, q.started_at, q.finished_at, q.summary, r.log, r.ok
+    FROM ps_job_requests q LEFT JOIN ps_job_runs r ON r.id = q.run_id
+    WHERE q.job = ${job} ORDER BY q.id DESC LIMIT 1`;
+  return r ? { ...r, requested_at: isoOrNull(r.requested_at), started_at: isoOrNull(r.started_at), finished_at: isoOrNull(r.finished_at) } : null;
+}
+
+async function signalRows(tail) {
+  const rows = await db`SELECT * FROM ps_signals ${tail}`;
+  return rows.map(r => ({
+    sport: r.sport, league: r.tier, tier: r.tier, start: isoOrNull(r.start_time), match: r.match,
+    favourite: r.favourite, pick: r.pick, rank_pick: r.pick === r.player_a ? r.rank_a : r.rank_b,
+    rank_other: r.pick === r.player_a ? r.rank_b : r.rank_a,
+    model_prob: N(r.model_prob), pm_price: N(r.pm_price), edge: N(r.edge), spread: N(r.spread), depth: N(r.depth),
+    strategy: r.strategy, decision: r.decision, reason: r.reason, mode: r.dry_run ? 'DRY' : 'LIVE', dry_run: r.dry_run, result: r.result,
+  }));
+}
+
+// Scanner state (tennis/football) comes from their worker jobs once they exist.
+async function botStatus() {
+  const rows = await db`
+    SELECT j.name, j.live, r.started_at, r.summary, r.error FROM ps_jobs j
+    LEFT JOIN LATERAL (SELECT * FROM ps_job_runs r WHERE r.job = j.name ORDER BY started_at DESC LIMIT 1) r ON true
+    WHERE j.name IN ('tennis-scan', 'football-scan')`;
+  return ['tennis', 'football'].map(id => {
+    const r = rows.find(x => x.name === `${id}-scan`);
+    return r ? { id, mode: r.live ? 'LIVE' : 'DRY', last_run: isoOrNull(r.started_at), message: r.error || r.summary } : { id };
+  });
+}
+
+async function collectorStatus() {
+  const rows = await db`
+    SELECT j.name,
+      r.started_at, r.finished_at, r.ok, r.error,
+      (SELECT max(finished_at) FROM ps_job_runs x WHERE x.job = j.name AND x.ok) AS last_success
+    FROM ps_jobs j
+    LEFT JOIN LATERAL (SELECT * FROM ps_job_runs r WHERE r.job = j.name ORDER BY started_at DESC LIMIT 1) r ON true
+    WHERE j.name IN ('positions', 'pnl', 'history')`;
+  if (!rows.length) return null;
+  const one = name => {
+    const r = rows.find(x => x.name === name);
+    if (!r || !r.started_at) return undefined;
+    return { ok: r.ok !== false, running: !r.finished_at, last_success: isoOrNull(r.last_success),
+      error: r.error, last_error: r.ok === false ? isoOrNull(r.finished_at) : null };
+  };
+  return { jobs: { live: one('positions'), pnl: one('pnl'), history: one('history') } };
+}
+
+function politicsActive() {
+  return new Date() <= new Date(`${POLITICS_UNTIL}T23:59:59`);
+}
+
+async function diskInfo(p) {
+  try {
+    const s = await fsp.statfs(p);
+    return { path: p, total: s.blocks * s.bsize, free: s.bavail * s.bsize };
+  } catch { return { path: p, total: null, free: null }; }
+}
+
+async function shareMounted() {
+  try {
+    const mounts = await fsp.readFile('/proc/mounts', 'utf8');
+    return mounts.split('\n').some(l => l.split(' ')[1] === SHARE);
+  } catch { return false; }
+}
+
+// ── API ──────────────────────────────────────────────────────────────────────
+const api = {
+  'GET /api/config': async () => ({
+    politicsUntil: POLITICS_UNTIL,
+    politicsActive: politicsActive(),
+    readOnly: true,
+  }),
+
+  'GET /api/overview': async () => {
+    const wallets = await db`SELECT label, pusd FROM ps_wallets`;
+    let kpis = null;                          // null until the worker has written data
+    if (wallets.length) {
+      const [pos] = await db`SELECT coalesce(sum(value), 0) AS v, count(*)::int AS n, coalesce(sum(value) FILTER (WHERE redeemable), 0) AS r FROM ps_positions`;
+      const m = Object.fromEntries((await db`SELECT key, value FROM ps_metrics`).map(r => [r.key, N(r.value)]));
+      const [h] = await db`SELECT count(*)::int AS n, count(*) FILTER (WHERE result = 'WIN')::int AS w FROM ps_closed_positions WHERE closed_at >= now() - interval '30 days'`;
+      kpis = {
+        balance: N(wallets.find(w => w.label === 'Deposit')?.pusd), proxy_balance: N(wallets.find(w => w.label === 'Proxy')?.pusd),
+        positions_value: N(pos.v), positions_count: pos.n, redeemable_value: N(pos.r),
+        pnl_today: m.pnl_today ?? null, pnl_total: m.pnl_total ?? null,
+        trades_30d: h.n, win_rate_30d: h.n ? h.w / h.n : null,
+      };
+    }
+    const days = await db`SELECT day, pnl FROM ps_pnl_daily WHERE day >= current_date - 30 ORDER BY day`;
+    const base = days.length ? N(days[0].pnl) : 0;
+    const pnl = days.map(d => ({
+      date: new Date(d.day).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', timeZone: 'UTC' }),
+      pnl: Math.round((N(d.pnl) - base) * 100) / 100,
+    }));
+    const signals = await signalRows(db`WHERE decision = 'BUY' AND start_time > now() ORDER BY start_time LIMIT 10`);
+    return { kpis, pnl, bots: await botStatus(), signals };
+  },
+
+  // Paper-mode evaluation: every BUY signal as if 5 shares were bought at pm_price.
+  'GET /api/signals/stats': async (req, url) => {
+    const sport = url.searchParams.get('sport') || 'tennis';
+    const rows = await db`SELECT strategy, tier, pm_price, result FROM ps_signals WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
+    const tiers = sport === 'tennis' ? ['atp', 'wta', 'itf']
+      : Object.entries(rows.reduce((a, r) => (a[r.tier] = (a[r.tier] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
+    const SH = 5;
+    const groups = [
+      ['Alle Kaufsignale', () => true],
+      ['A (Favorit)', r => r.strategy === 'A' || r.strategy === 'A+B'],
+      [sport === 'tennis' ? 'B (Rangliste)' : 'B (Buchmacher)', r => r.strategy === 'B' || r.strategy === 'A+B'],
+      ['nur A', r => r.strategy === 'A'], ['nur B', r => r.strategy === 'B'], ['A+B', r => r.strategy === 'A+B'],
+      ...tiers.map(t => [`${sport === 'tennis' ? 'Tour' : 'Liga'} ${String(t).toUpperCase()}`, r => r.tier === t]),
+    ];
+    const stats = groups.map(([label, f]) => {
+      const g = rows.filter(f), done = g.filter(r => r.result);
+      const wins = done.filter(r => r.result === 'win').length, losses = done.filter(r => r.result === 'loss').length;
+      let pnl = 0, stake = 0;
+      for (const r of done) {
+        const p = N(r.pm_price); stake += SH * p;
+        pnl += r.result === 'win' ? SH * (1 - p) : r.result === 'loss' ? -SH * p : SH * (0.5 - p);
+      }
+      return { label, signals: g.length, resolved: done.length, wins, losses,
+        hit: wins + losses ? wins / (wins + losses) : null,
+        avg_price: done.length ? done.reduce((a, r) => a + N(r.pm_price), 0) / done.length : null,
+        pnl: done.length ? pnl : null, roi: stake ? pnl / stake : null };
+    }).filter(s => s.signals > 0 || s.label.startsWith('A (') || s.label.startsWith('B ('));
+    return { shares: SH, stats };
+  },
+
+  'GET /api/signals': async (req, url) => {
+    const sport = url.searchParams.get('sport');
+    // Upcoming and the last 2 days (to see how decided matches went).
+    return { signals: await signalRows(sport
+      ? db`WHERE sport = ${sport} AND start_time > now() - interval '2 days' ORDER BY start_time`
+      : db`WHERE start_time > now() - interval '2 days' ORDER BY start_time`) };
+  },
+
+  // ScalperV2 (weather scalper, /root/scalperv2) — read-only from its sv2_* tables.
+  'GET /api/scalper': async () => {
+    const [st] = await db`SELECT instance, updated_at, status FROM sv2_status WHERE instance = 'beijing-shanghai'`;
+    const num = v => v == null ? null : Number(v);
+    const decisions = (await db`SELECT city, ymd, decision, reason, leader_temp, leader_ask, metar_phase, detail, first_at, last_at, n
+      FROM sv2_decisions WHERE instance = 'beijing-shanghai' ORDER BY last_at DESC LIMIT 200`).map(r => ({ ...r, leader_ask: num(r.leader_ask) }));
+    const positions = (await db`SELECT id, dry_run, city, ymd, temp_label, entry_price, shares, cost, opened_at, metar_phase, min_from_obs,
+        status, exit_price, exit_at, result, winner_label, resolved_at, pnl
+      FROM sv2_positions WHERE instance = 'beijing-shanghai' ORDER BY opened_at DESC LIMIT 200`)
+      .map(r => ({ ...r, entry_price: num(r.entry_price), shares: num(r.shares), cost: num(r.cost), exit_price: num(r.exit_price), pnl: num(r.pnl), min_from_obs: num(r.min_from_obs) }));
+    const collapses = (await db`SELECT city, ymd, temp_label, from_ask, to_ask, started_at, metar_phase, min_from_obs
+      FROM sv2_collapses WHERE instance = 'beijing-shanghai' ORDER BY started_at DESC LIMIT 200`)
+      .map(r => ({ ...r, from_ask: num(r.from_ask), to_ask: num(r.to_ask), min_from_obs: num(r.min_from_obs) }));
+    // Evaluation per METAR phase at entry / at the start of a collapse.
+    const phases = ['pre', 'hard', 'post', 'free'];
+    const byPhase = phases.map(ph => {
+      const ps = positions.filter(x => x.metar_phase === ph), done = ps.filter(x => x.result);
+      return { phase: ph, buys: ps.length, resolved: done.length, wins: done.filter(x => x.result === 'win').length,
+        pnl: ps.some(x => x.pnl != null) ? ps.reduce((a, x) => a + (x.pnl ?? 0), 0) : null, collapses: collapses.filter(c => c.metar_phase === ph).length };
+    });
+    return { status: st ? { ...st.status, updated_at: st.updated_at } : null, decisions, positions, collapses, byPhase };
+  },
+
+  'GET /api/politics': async () => {
+    if (!politicsActive()) return { active: false, positions: [] };
+    return { active: true, until: POLITICS_UNTIL, positions: await positionRows(db`WHERE p.category = 'politics'`) };
+  },
+
+  'GET /api/positions': async () => ({ positions: await positionRows() }),
+
+  'GET /api/history': async () => {
+    const rows = await db`
+      SELECT c.*, w.label AS wallet_label FROM ps_closed_positions c
+      LEFT JOIN ps_wallets w ON lower(w.address) = c.wallet
+      ORDER BY c.closed_at DESC NULLS LAST`;
+    return { trades: rows.map(t => ({
+      closed_at: isoOrNull(t.closed_at), category: t.category, market: t.market, outcome: t.outcome, wallet: t.wallet_label || 'Proxy',
+      shares: N(t.shares), entry: N(t.entry), exit: N(t.exit), cost: N(t.cost), pnl: N(t.pnl), result: t.result,
+    })) };
+  },
+
+  'GET /api/logs': async (req, url) => {
+    const level = (url.searchParams.get('level') || 'ALL').toUpperCase();
+    let files = [];
+    try { files = (await fsp.readdir(LOG_DIR)).filter(f => f.startsWith('poly-sports') && f.endsWith('.log')); }
+    catch { /* share not mounted */ }
+    const lines = [];
+    for (const f of files) {
+      const text = await fsp.readFile(path.join(LOG_DIR, f), 'utf8').catch(() => '');
+      for (const l of text.trim().split('\n').slice(-300)) {
+        if (!l) continue;
+        const lv = (/\[(DEBUG|INFO|WARN|ERROR)\]/.exec(l) || [])[1] || 'INFO';
+        if (level === 'ALL' || lv === level) lines.push({ file: f, level: lv, text: l });
+      }
+    }
+    lines.sort((a, b) => a.text.localeCompare(b.text));
+    return { lines: lines.slice(-500) };
+  },
+
+  'GET /api/jobs': async () => {
+    if (!db) return { jobs: [], runs: [], error: 'DATABASE_URL not set' };
+    const jobs = await db`
+      SELECT j.name, j.description, j.enabled, j.live, j.every_sec, j.then_jobs, j.next_run,
+             r.started_at AS last_start, r.finished_at AS last_finish, r.ok AS last_ok, r.summary AS last_summary, r.error AS last_error,
+             (SELECT max(started_at) FROM ps_job_runs x WHERE x.job = j.name AND x.ok) AS last_success,
+             (SELECT count(*)::int FROM ps_job_runs x WHERE x.job = j.name AND x.ok = false AND x.started_at > now() - interval '24 hours') AS fails_24h
+      FROM ps_jobs j
+      LEFT JOIN LATERAL (SELECT * FROM ps_job_runs r WHERE r.job = j.name ORDER BY started_at DESC LIMIT 1) r ON true
+      ORDER BY j.name`;
+    const runs = await db`
+      SELECT id, job, trigger, live, started_at, finished_at, ok, summary, error,
+             extract(epoch FROM (coalesce(finished_at, now()) - started_at))::float AS secs
+      FROM ps_job_runs ORDER BY started_at DESC LIMIT 200`;
+    return { jobs, runs, now: new Date().toISOString() };
+  },
+
+  // Tennis rankings: the only write action of the dashboard (weekly PDF upload; no trading).
+  'GET /api/rankings': async () => ({
+    tours: await db`
+      SELECT t.tour, count(r.*)::int AS players, max(r.rank) AS max_rank,
+             (SELECT max(uploaded_at) FROM ps_ranking_uploads u WHERE u.tour = t.tour) AS uploaded_at,
+             (SELECT filename FROM ps_ranking_uploads u WHERE u.tour = t.tour ORDER BY uploaded_at DESC LIMIT 1) AS filename
+      FROM (VALUES ('atp'), ('wta')) AS t(tour) LEFT JOIN ps_tennis_rankings r ON r.tour = t.tour
+      GROUP BY t.tour ORDER BY t.tour`,
+  }),
+
+  'POST /api/rankings/upload': async (req, url) => {
+    const want = url.searchParams.get('tour');
+    if (!['atp', 'wta'].includes(want)) return { status: 400, body: { ok: false, message: 'tour muss atp oder wta sein' } };
+    try {
+    const buf = await readRaw(req, 25 * 1024 * 1024);
+    if (buf.subarray(0, 5).toString() !== '%PDF-') return { status: 400, body: { ok: false, message: 'Keine PDF-Datei.' } };
+    const { pdfToText, parseRankingsText, storeRankings } = await import('../lib/rankings.mjs');
+    const parsed = parseRankingsText(await pdfToText(buf));
+    if (parsed.tour !== want) return { status: 400, body: { ok: false, message: `Das PDF sieht nach ${parsed.tour.toUpperCase()} aus, nicht ${want.toUpperCase()}.` } };
+    const filename = String(url.searchParams.get('name') || '').replace(/[^\w. -]/g, '').slice(0, 100);
+    const count = await storeRankings(db, { tour: want, players: parsed.players, filename, by: req.clientIp });
+    log('INFO', `rankings ${want} uploaded: ${count} players (${filename}) from ${req.clientIp}`);
+    return { ok: true, tour: want, count, top: parsed.players.slice(0, 3).map(p => `${p.rank}. ${p.name}`) };
+    } catch (e) {
+      log('WARN', `rankings ${want} upload failed: ${e.message}`);
+      return { status: e.status || 400, body: { ok: false, message: e.message } };
+    }
+  },
+
+  // USDC.e → pUSD on demand: the dashboard only queues a request (ps_job_requests); the worker runs the
+  // job with the trading key. Balances are read on-chain (public RPC, no keys).
+  'GET /api/convert': async () => ({ ...(await walletTokenBalances()), request: await lastRequest('usdce-convert') }),
+
+  'POST /api/convert': async req => {
+    const open = await db`SELECT id FROM ps_job_requests WHERE job = 'usdce-convert' AND status IN ('pending', 'running')`;
+    if (open.length) return { status: 409, body: { ok: false, message: 'Umwandlung läuft bereits.' } };
+    const { usdce } = await walletTokenBalances();
+    if (usdce === null || usdce < 0.1) return { status: 400, body: { ok: false, message: 'Kein USDC.e zum Umwandeln auf dem Deposit Wallet.' } };
+    const [r] = await db`INSERT INTO ps_job_requests (job, live, requested_by) VALUES ('usdce-convert', true, ${req.clientIp ?? null}) RETURNING id`;
+    log('INFO', `usdce-convert requested (${usdce.toFixed(2)} USDC.e) from ${req.clientIp}`);
+    return { ok: true, id: r.id };
+  },
+
+  'GET /api/status': async () => {
+    const w = await db`SELECT address, label, pusd, updated_at FROM ps_wallets`;
+    const dep = w.find(x => x.label === 'Deposit'), prx = w.find(x => x.label === 'Proxy');
+    return {
+      server: { uptime: Math.round((Date.now() - STARTED) / 1000), node: process.version, host: os.hostname(), pid: process.pid },
+      memory: { total: os.totalmem(), free: os.freemem() },
+      disk: await diskInfo('/'),
+      share: { mounted: await shareMounted(), ...(await diskInfo(SHARE)) },
+      bots: await botStatus(),
+      collector: await collectorStatus(),
+      wallets: dep ? {
+        deposit: { address: dep.address, pusd: N(dep.pusd) },
+        proxy: prx ? { address: prx.address, pusd: N(prx.pusd) } : null,
+        updated: isoOrNull(dep.updated_at),
+      } : null,
+    };
+  },
+};
+
+// ── Static files ─────────────────────────────────────────────────────────────
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png',
+};
+
+async function serveStatic(res, urlPath) {
+  const rel = urlPath === '/' ? '/index.html' : urlPath;
+  const file = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, 'forbidden');
+  try {
+    const buf = await fsp.readFile(file);
+    send(res, 200, buf, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  } catch { send(res, 404, 'not found'); }
+}
+
+// ── Router ───────────────────────────────────────────────────────────────────
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const ip = clientIp(req);
+  const secure = viaHttpsProxy(req) ? '; Secure' : '';
+  const cpath = cookiePath(req);
+  try {
+    if (req.method === 'POST' && url.pathname === '/api/login') {
+      if (locked(ip)) return send(res, 429, { ok: false, message: 'Zu viele Fehlversuche. Bitte 15 Minuten warten.' });
+      const { password } = await readBody(req);
+      if (!samePassword(password || '')) {
+        const f = fails.get(ip) || { count: 0, first: Date.now() };
+        f.count++; fails.set(ip, f);
+        log('WARN', `login failed from ${ip}`);
+        return send(res, 401, { ok: false, message: 'Falsches Passwort.' });
+      }
+      fails.delete(ip);
+      const token = crypto.randomBytes(32).toString('hex');
+      await addSession(token);
+      log('INFO', `login ok from ${ip}`);
+      return send(res, 200, { ok: true }, {
+        'Set-Cookie': `ps_session=${token}; HttpOnly; SameSite=Strict; Path=${cpath}; Max-Age=${SESSION_TTL / 1000}${secure}`,
+      });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/logout') {
+      const t = cookieToken(req);
+      if (t) await removeSession(t);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': `ps_session=; HttpOnly; SameSite=Strict; Path=${cpath}; Max-Age=0${secure}` });
+    }
+    if (url.pathname === '/api/auth') return send(res, 200, { ok: authed(req) });
+
+    if (url.pathname.startsWith('/api/')) {
+      if (!authed(req)) return send(res, 401, { error: 'unauthorized' });
+      const handler = api[`${req.method} ${url.pathname}`];
+      if (!handler) return send(res, 404, { error: 'not found' });
+      req.clientIp = ip;
+      const out = await handler(req, url);
+      // Handlers may return { status, body } for errors; everything else is a 200 JSON body.
+      return out && out.status && out.body ? send(res, out.status, out.body) : send(res, 200, out);
+    }
+    if (req.method !== 'GET') return send(res, 405, 'method not allowed');
+    return serveStatic(res, url.pathname);
+  } catch (e) {
+    log('ERROR', `${req.method} ${url.pathname}: ${e.message}`);
+    return send(res, 500, { error: 'internal error' });
+  }
+});
+
+await loadSessions();
+server.listen(PORT, HOST, () => log('INFO', `dashboard listening on http://${HOST}:${PORT} (read-only, data from DB)`));
+

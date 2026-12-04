@@ -1,0 +1,9 @@
+{
+  "name": "poly-sports-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:css": "../../node_modules/.bin/tailwindcss -i src/app.css -o public/app.css --minify",
+    "start": "node server.mjs"
+  }
+}
