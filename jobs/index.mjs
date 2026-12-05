@@ -19,7 +19,7 @@ export const JOBS = [
   {
     name: 'positions',
     description: 'Guthaben (pUSD) und offene Positionen beider Wallets → Dashboard',
-    every: 3 * 60, live: true, then: [], timeoutSec: 5 * 60,
+    every: 5 * 60, live: true, then: [], timeoutSec: 5 * 60,
     load: () => import('./positions.mjs'),
   },
   {

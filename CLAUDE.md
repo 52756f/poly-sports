@@ -34,7 +34,7 @@ Automatic Polymarket trader for **tennis** and **football**, the successor to th
 - **Politics (until 2026-12-31):** the dashboard also shows the remaining politics positions (market, entry, current price, shares, cost, take-profit). Remove the page after the end of the year.
 
 ## Reference code
-poly-hub-v1 (private GitHub repo `52756f/poly-hub-v1`, shallow clone at /root/poly-hub-v1 — read-only reference, don't run its services here):
+poly-hub-v1 (private GitHub repo `52756f/poly-hub-v1`, local clone deleted 2026-12-05; read files with `gh api repos/52756f/poly-hub-v1/contents/<path>` or clone it into /mnt/abf24/tmp/vps-debian13/ when needed — read-only reference, don't run its services here):
 - Tennis scout: `client/auto-scout-tennis.pl` (Gamma API → Pinnacle odds, Elo, surface win rate → xAI Grok decides BUY/SKIP → `buyer.mjs`; `TENNIS_LIVE=true` for real orders)
 - Football scout: `client/auto-scout-football.pl` (women's leagues NWSL/WSL) and `client/auto-scout-men-football.pl` (BetExplorer/OddsPortal/Pinnacle 1X2 odds → remove vig → favourite only → hub `orders.create`; `FOOTBALL_DRY_RUN=false` for real orders)
 - Odds fetchers: `client/*-odds-fetch.mjs`, `client/*-football-fetch.mjs`
@@ -43,8 +43,8 @@ poly-hub-v1 (private GitHub repo `52756f/poly-hub-v1`, shallow clone at /root/po
 
 ## Dashboard template
 The poly-sports dashboard should be modelled on the poly-hub-v1 dashboard: `client/dashboard/dashboard.html`, `client/dashboard/js/hub.js`, `client/dashboard/css/`, plus the API routes in `client/gui-daemon.pl` and `client/lib/PolyHub/Dashboard/*.pm`.
-It is a template only: not a service and not part of poly-sports. For viewing, it can be started without data:
-`cd /root/poly-hub-v1/client && perl -Ilib gui-daemon.pl` → http://127.0.0.1:5066 (password in `client/.env`, SSH tunnel `ssh -L 5066:127.0.0.1:5066 root@193.201.15.123`).
+It is a template only: not a service and not part of poly-sports. It used to be startable for viewing without data.
+(The local clone with its `client/.env` was deleted on 2026-12-05, so the template can no longer be started here; read its files from GitHub.)
 
 ## Dashboard design
 Dark navy theme (not black), based on the `dashboard-a` skill. Tokens:
@@ -86,7 +86,7 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
   - `redeemer` hourly → then `sync-trades`: redeems won positions of DEPOSIT_WALLET via SDK `client.redeemPositions({ conditionId })` (gasless relayer), marks `trades.redeemed`. Proxy wallet can't be redeemed (not our key). Live redeem not yet exercised (nothing redeemable at start).
   - `sync-trades` every 15 min: Node port of poly-hub-v1 `sync-trades.pl` (passes BUY/SELL/REDEEM/RESOLVE, both wallets, crypto skipped). First live run 2026-12-04: +91 buys, 19 sells, 28 redeems, 46 resolved. Backup before that: table `trades_bak_20261204`.
 - Dashboard page **Jobs** (`GET /api/jobs`, read-only from `ps_jobs`/`ps_job_runs`). The dashboard reads the DB via `lib/db.mjs`.
-- **Collector moved into the worker (2026-12-04):** jobs `positions` (3 min → ps_wallets, ps_positions), `pnl` (15 min → ps_pnl_daily, ps_metrics), `history` (30 min → ps_closed_positions); tag cache ps_event_categories (`lib/categorize.mjs`). Migration `002_dashboard_data.sql`.
+- **Collector moved into the worker (2026-12-04):** jobs `positions` (5 min since 2026-12-05, was 3 min: fewer Data-API 429s → ps_wallets, ps_positions), `pnl` (15 min → ps_pnl_daily, ps_metrics), `history` (30 min → ps_closed_positions); tag cache ps_event_categories (`lib/categorize.mjs`). Migration `002_dashboard_data.sql`.
 - **Dashboard reads only the DB** (no `dashboard/data/`, no collector.mjs; sessions in `ps_sessions` as sha256 hashes). API shapes unchanged, so the frontend did not change. Scanner state comes from jobs `tennis-scan` / `football-scan` in ps_jobs; signals will come from a DB table (`/api/signals` returns [] until then).
 - Next: tennis scanner as a worker job (DRY) writing signals to the DB → fills the Tennis tab.
 - PROXY_WALLET buys (weather/football, e.g. 2026-12-04 10:16 UTC) are the user trading by hand — expected, not a bot.
