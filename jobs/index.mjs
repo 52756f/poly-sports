@@ -54,6 +54,12 @@ export const JOBS = [
     load: () => import('./football-odds.mjs'),
   },
   {
+    name: 'football-odds-toa',
+    description: 'Fußball-Quoten von The Odds API (Gratis-Plan, ~15 Credits/Tag) – nur Spiele in 12 h, die auf Polymarket stehen und noch keine Quote haben',
+    every: 60 * 60, live: true, then: ['football-scan'], timeoutSec: 15 * 60,
+    load: () => import('./football-odds-toa.mjs'),
+  },
+  {
     name: 'football-scan',
     description: 'Fußball auf Polymarket prüfen: Strategie A (Favorit 0,50–0,80) und B (Buchmacher-Vorteil ≥ 0,04) → Signale',
     every: 10 * 60, live: false, then: [], timeoutSec: 8 * 60,
