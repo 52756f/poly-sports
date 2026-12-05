@@ -60,5 +60,6 @@ export async function run({ live = false, log = console.log } = {}) {
   log(`bestätigt: https://polygonscan.com/tx/${tx}`);
   let after = pusd;
   for (let i = 0; i < 6 && after === pusd; i++) { await new Promise(r => setTimeout(r, 5000)); after = await bal(PUSD, wallet); }
+  if (after === pusd) return `Transaktion bestätigt (tx ${tx.slice(0, 12)}…), aber pUSD-Stand nach 30 s noch unverändert (${fmt(pusd)}) — bitte später prüfen`;
   return `${fmt(usdce)} USDC.e → pUSD umgewandelt, pUSD ${fmt(pusd)} → ${fmt(after)} (tx ${tx.slice(0, 12)}…)`;
 }

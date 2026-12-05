@@ -55,7 +55,8 @@ export async function runJob(name, { trigger = 'manual', live, onStart } = {}) {
   const released = work.catch(() => {}).finally(unlock);
 
   let timer;
-  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`timeout after ${def.timeoutSec}s`)), def.timeoutSec * 1000); });
+  const timedOut = new Error(`timeout after ${def.timeoutSec}s (job still running in the background)`);
+  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(timedOut), def.timeoutSec * 1000); });
   try {
     const summary = String(await Promise.race([work, timeout]) ?? 'ok').slice(0, 1000);
     await released; // lock is free again before the caller can request the next run
@@ -63,6 +64,14 @@ export async function runJob(name, { trigger = 'manual', live, onStart } = {}) {
     log(`done: ${summary}`);
     return { ok: true, summary };
   } catch (e) {
+    if (e === timedOut) {
+      // The job keeps running in the background (it holds the lock, so it can't start twice).
+      // Record how it really ended once it does.
+      work.then(
+        sum => sql`UPDATE ps_job_runs SET error = error || ${` — danach doch beendet: ${String(sum ?? 'ok').slice(0, 300)}`} WHERE id = ${run.id}`,
+        err => sql`UPDATE ps_job_runs SET error = error || ${` — danach mit Fehler beendet: ${String(err?.message).slice(0, 300)}`} WHERE id = ${run.id}`,
+      ).catch(() => {});
+    }
     const error = `${e.name}: ${String(e.message)}`.slice(0, 1000);
     await sql`UPDATE ps_job_runs SET finished_at = now(), ok = false, error = ${error} WHERE id = ${run.id}`;
     log(`FAILED: ${error}`);

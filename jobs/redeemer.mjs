@@ -14,8 +14,8 @@ export async function run({ live = false, log = console.log } = {}) {
   // Worth something = won (or cancelled at 50¢). Lost positions pay nothing; redeeming them only costs relayer quota.
   const byCondition = new Map();
   for (const p of rows) if (Number(p.currentValue) > 0.001 && p.conditionId) {
-    const g = byCondition.get(p.conditionId) ?? { title: p.title, value: 0 };
-    g.value += Number(p.currentValue); byCondition.set(p.conditionId, g);
+    const g = byCondition.get(p.conditionId) ?? { title: p.title, value: 0, tokens: [] };
+    g.value += Number(p.currentValue); g.tokens.push(String(p.assetId ?? p.tokenId)); byCondition.set(p.conditionId, g);
   }
   log(`${byCondition.size} redeemable market(s), ${[...byCondition.values()].reduce((a, g) => a + g.value, 0).toFixed(2)} pUSD`);
   if (!byCondition.size) return 'nichts einzulösen';
@@ -32,7 +32,8 @@ export async function run({ live = false, log = console.log } = {}) {
       const handle = await client.redeemPositions({ conditionId: cid });
       const outcome = await handle.wait();
       const tx = outcome?.transactionHash ?? '?';
-      await sql`UPDATE trades SET redeemed = true, updated_at = now() WHERE condition_id = ${cid} AND side = 'BUY'`;
+      // Only the redeemed (winning) tokens — not the losing side of the same market.
+      await sql`UPDATE trades SET redeemed = true, updated_at = now() WHERE condition_id = ${cid} AND token_id = ANY(${g.tokens}) AND side = 'BUY'`;
       ok++; total += g.value;
       log(`  redeemed ${g.value.toFixed(2)} pUSD  ${g.title.slice(0, 60)}  tx ${tx}`);
     } catch (e) {
@@ -42,6 +43,7 @@ export async function run({ live = false, log = console.log } = {}) {
     await sleep(2000);
   }
   const summary = `${ok}/${byCondition.size} eingelöst, ${total.toFixed(2)} pUSD`;
-  if (errors.length) throw new Error(`${summary}; ${errors.length} fehlgeschlagen — ${errors[0]}`);
-  return summary;
+  // All failed → error. Partly done → OK with a note, so the chained sync-trades still books the redeemed ones.
+  if (errors.length && !ok) throw new Error(`${summary}; ${errors.length} fehlgeschlagen — ${errors[0]}`);
+  return errors.length ? `${summary}; ${errors.length} fehlgeschlagen (nächster Lauf versucht es erneut) — ${errors[0]}` : summary;
 }

@@ -44,7 +44,9 @@ const tokenHash = t => crypto.createHash('sha256').update(t).digest('hex');
 
 async function loadSessions() {
   await db`DELETE FROM ps_sessions WHERE expires_at < now()`;
-  for (const r of await db`SELECT token_hash, expires_at FROM ps_sessions`) sessions.set(r.token_hash, r.expires_at.getTime());
+  const rows = await db`SELECT token_hash, expires_at FROM ps_sessions`;
+  sessions.clear();   // rebuilt from the DB, so a session deleted there is gone here within a minute
+  for (const r of rows) sessions.set(r.token_hash, r.expires_at.getTime());
 }
 async function addSession(token) {
   const h = tokenHash(token), exp = Date.now() + SESSION_TTL;
@@ -74,6 +76,12 @@ function locked(ip) {
   if (!f) return false;
   if (Date.now() - f.first > 15 * 60 * 1000) { fails.delete(ip); return false; }
   return f.count >= 5;
+}
+// Count an attempt BEFORE the password is checked, so parallel requests can't slip past the limit;
+// a successful login clears it again.
+function countAttempt(ip) {
+  const f = fails.get(ip) || { count: 0, first: Date.now() };
+  f.count++; fails.set(ip, f);
 }
 
 function samePassword(a) {
@@ -124,9 +132,23 @@ async function readBody(req, limit = 10_000) {
   let data = '';
   for await (const chunk of req) {
     data += chunk;
-    if (data.length > limit) throw new Error('body too large');
+    if (data.length > limit) throw Object.assign(new Error('body too large'), { status: 413 });
   }
   return data ? JSON.parse(data) : {};
+}
+
+// Last `bytes` of a file as text (logs grow; never read them whole).
+async function readTail(file, bytes) {
+  let fh;
+  try {
+    fh = await fsp.open(file, 'r');
+    const { size } = await fh.stat();
+    const len = Math.min(size, bytes), buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const text = buf.toString('utf8');
+    return size > len ? text.slice(text.indexOf('\n') + 1) : text;   // drop the cut first line
+  } catch { return ''; }
+  finally { await fh?.close(); }
 }
 
 // ── DB reads ─────────────────────────────────────────────────────────────────
@@ -373,7 +395,7 @@ const api = {
     catch { /* share not mounted */ }
     const lines = [];
     for (const f of files) {
-      const text = await fsp.readFile(path.join(LOG_DIR, f), 'utf8').catch(() => '');
+      const text = await readTail(path.join(LOG_DIR, f), 256 * 1024);
       for (const l of text.trim().split('\n').slice(-300)) {
         if (!l) continue;
         const lv = (/\[(DEBUG|INFO|WARN|ERROR)\]/.exec(l) || [])[1] || 'INFO';
@@ -426,7 +448,9 @@ const api = {
     return { ok: true, tour: want, count, top: parsed.players.slice(0, 3).map(p => `${p.rank}. ${p.name}`) };
     } catch (e) {
       log('WARN', `rankings ${want} upload failed: ${e.message}`);
-      return { status: e.status || 400, body: { ok: false, message: e.message } };
+      // Details only in the log; the browser gets a plain message.
+      const message = e.status === 413 ? 'Datei zu groß (max. 25 MB).' : 'Upload fehlgeschlagen: Das PDF konnte nicht gelesen oder gespeichert werden.';
+      return { status: e.status || 400, body: { ok: false, message } };
     }
   },
 
@@ -435,11 +459,17 @@ const api = {
   'GET /api/convert': async () => ({ ...(await walletTokenBalances()), request: await lastRequest('usdce-convert') }),
 
   'POST /api/convert': async req => {
-    const open = await db`SELECT id FROM ps_job_requests WHERE job = 'usdce-convert' AND status IN ('pending', 'running')`;
-    if (open.length) return { status: 409, body: { ok: false, message: 'Umwandlung läuft bereits.' } };
     const { usdce } = await walletTokenBalances();
     if (usdce === null || usdce < 0.1) return { status: 400, body: { ok: false, message: 'Kein USDC.e zum Umwandeln auf dem Deposit Wallet.' } };
-    const [r] = await db`INSERT INTO ps_job_requests (job, live, requested_by) VALUES ('usdce-convert', true, ${req.clientIp ?? null}) RETURNING id`;
+    // Check and insert in one statement under a transaction lock, so two quick clicks can't queue two runs.
+    const [r] = await db.begin(async tx => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('ps_request:usdce-convert'))`;
+      return tx`INSERT INTO ps_job_requests (job, live, requested_by)
+        SELECT 'usdce-convert', true, ${req.clientIp ?? null}
+        WHERE NOT EXISTS (SELECT 1 FROM ps_job_requests WHERE job = 'usdce-convert' AND status IN ('pending', 'running'))
+        RETURNING id`;
+    });
+    if (!r) return { status: 409, body: { ok: false, message: 'Umwandlung läuft bereits.' } };
     log('INFO', `usdce-convert requested (${usdce.toFixed(2)} USDC.e) from ${req.clientIp}`);
     return { ok: true, id: r.id };
   },
@@ -488,10 +518,9 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'POST' && url.pathname === '/api/login') {
       if (locked(ip)) return send(res, 429, { ok: false, message: 'Zu viele Fehlversuche. Bitte 15 Minuten warten.' });
+      countAttempt(ip);
       const { password } = await readBody(req);
       if (!samePassword(password || '')) {
-        const f = fails.get(ip) || { count: 0, first: Date.now() };
-        f.count++; fails.set(ip, f);
         log('WARN', `login failed from ${ip}`);
         return send(res, 401, { ok: false, message: 'Falsches Passwort.' });
       }
@@ -523,10 +552,13 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(res, url.pathname);
   } catch (e) {
     log('ERROR', `${req.method} ${url.pathname}: ${e.message}`);
+    if (e.status === 413) return send(res, 413, { error: 'request too large' });
+    if (e instanceof SyntaxError) return send(res, 400, { error: 'bad request' });
     return send(res, 500, { error: 'internal error' });
   }
 });
 
 await loadSessions();
+setInterval(() => loadSessions().catch(e => log('WARN', `session refresh failed: ${e.message}`)), 60_000).unref();
 server.listen(PORT, HOST, () => log('INFO', `dashboard listening on http://${HOST}:${PORT} (read-only, data from DB)`));
 

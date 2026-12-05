@@ -23,7 +23,8 @@ export async function run() {
     for (const [d, pnl] of byDay) await tx`
       INSERT INTO ps_pnl_daily (day, pnl, updated_at) VALUES (${d}, ${pnl}, now())
       ON CONFLICT (day) DO UPDATE SET pnl = EXCLUDED.pnl, updated_at = now()`;
-    for (const [key, value] of [['pnl_today', today], ['pnl_total', total]]) await tx`
+    // Empty series (API hiccup) must not wipe the last known values.
+    for (const [key, value] of [['pnl_today', today], ['pnl_total', total]].filter(([, v]) => v !== null)) await tx`
       INSERT INTO ps_metrics (key, value, updated_at) VALUES (${key}, ${value}, now())
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
   });

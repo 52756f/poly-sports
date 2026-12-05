@@ -16,7 +16,7 @@ async function market(cid) {
 export async function run({ log = console.log } = {}) {
   // Matches are usually settled within hours; check from 1 h after the start, give up after 14 days.
   const rows = await sql`
-    SELECT id, sport, condition_id, pick, player_a, player_b FROM ps_signals
+    SELECT id, sport, condition_id, pick, player_a, player_b, start_time FROM ps_signals
     WHERE result IS NULL AND start_time < now() - interval '1 hour' AND start_time > now() - interval '14 days'
     ORDER BY start_time LIMIT ${MAX_PER_RUN}`;
   const n = { win: 0, loss: 0, void: 0, open: 0, err: 0 };
@@ -26,6 +26,9 @@ export async function run({ log = console.log } = {}) {
     if (!m) { n.err++; continue; }
     if (!m.closed) { n.open++; continue; }
     const winner = (m.tokens ?? []).find(t => t.winner)?.outcome ?? null;
+    // Closed but no winner yet can mean "settlement pending": only call it void (cancelled) after 3 days,
+    // because a result once set is never looked at again.
+    if (!winner && Date.now() - new Date(r.start_time).getTime() < 3 * 86_400_000) { n.open++; continue; }
     // Tennis: outcomes are the player names. Football: the pick's own "Will X win?" market, outcomes Yes/No.
     const won = r.sport === 'football' ? winner === 'Yes' : winner === r.pick;
     const result = !winner ? 'void' : won ? 'win' : 'loss';

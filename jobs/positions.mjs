@@ -15,7 +15,7 @@ export async function run() {
 
   const rows = [];
   for (const [, address] of wallets) {
-    rows.push(...await listAll(() => pm.listPositions({ user: address, pageSize: 100 }), { max: 1000 }));
+    rows.push(...await listAll(() => pm.listPositions({ user: address, pageSize: 100 }), { max: 5000 }));
     await sleep(1200);
   }
   // Open = still running, or settled winners not yet redeemed. Lost (worth 0) belongs to history.

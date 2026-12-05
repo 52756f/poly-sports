@@ -11,10 +11,10 @@ export async function run() {
   const rows = [];
   // Only the bot's deposit wallet (PROXY_WALLET = user's browser account, not relevant; user 2026-12-05).
   for (const w of [process.env.DEPOSIT_WALLET].filter(a => /^0x[0-9a-fA-F]{40}$/.test(a ?? ''))) {
-    rows.push(...await listAll(() => pm.listPositions({ user: w, status: 'CLOSED', pageSize: 100 }), { max: 1500 }));
+    rows.push(...await listAll(() => pm.listPositions({ user: w, status: 'CLOSED', pageSize: 100 }), { max: 10_000 }));
     await sleep(1500);
     // Lost positions that were never redeemed still show as REDEEMABLE with value 0.
-    rows.push(...await listAll(() => pm.listPositions({ user: w, status: 'REDEEMABLE_LOST', pageSize: 100 }), { max: 1000 }));
+    rows.push(...await listAll(() => pm.listPositions({ user: w, status: 'REDEEMABLE_LOST', pageSize: 100 }), { max: 5000 }));
     await sleep(1500);
   }
   const seen = new Set();
@@ -27,7 +27,7 @@ export async function run() {
       category: p._category, market: p.title, outcome: p.outcome, shares: num(p.totalSize), entry: num(p.avgPrice),
       exit: num(p.currentPrice),
       // totalCostUsdc of a closed position is only the fees (entry cost is 0 after closing) → cost = bought × avg price.
-      cost: num(p.totalSize) * num(p.avgPrice), pnl, result: pnl > 0 ? 'WIN' : 'LOSS',
+      cost: num(p.totalSize) * num(p.avgPrice), pnl, result: pnl === null ? 'UNKNOWN' : pnl > 0 ? 'WIN' : 'LOSS',
     };
   });
   await sql.begin(async tx => {
