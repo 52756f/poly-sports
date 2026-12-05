@@ -321,12 +321,20 @@ const api = {
   'GET /api/scalper': async () => {
     const [st] = await db`SELECT instance, updated_at, status FROM sv2_status WHERE instance = 'beijing-shanghai'`;
     const num = v => v == null ? null : Number(v);
-    const decisions = (await db`SELECT city, ymd, decision, reason, leader_temp, leader_ask, metar_phase, detail, first_at, last_at, n, nowcast_p
-      FROM sv2_decisions WHERE instance = 'beijing-shanghai' ORDER BY last_at DESC LIMIT 200`).map(r => ({ ...r, leader_ask: num(r.leader_ask), nowcast_p: num(r.nowcast_p) }));
-    const positions = (await db`SELECT id, dry_run, city, ymd, temp_label, entry_price, shares, cost, opened_at, metar_phase, min_from_obs,
-        status, exit_price, exit_at, exit_reason, result, winner_label, resolved_at, pnl, nowcast_p
-      FROM sv2_positions WHERE instance = 'beijing-shanghai' ORDER BY opened_at DESC LIMIT 200`)
-      .map(r => ({ ...r, entry_price: num(r.entry_price), shares: num(r.shares), cost: num(r.cost), exit_price: num(r.exit_price), pnl: num(r.pnl), min_from_obs: num(r.min_from_obs), nowcast_p: num(r.nowcast_p) }));
+    const decisions = (await db`SELECT d.city, d.ymd, d.decision, d.reason, d.leader_temp, d.leader_ask, d.metar_phase, d.detail, d.first_at, d.last_at, d.n, d.nowcast_p,
+        c.timezone
+      FROM sv2_decisions d LEFT JOIN sv2_cities c ON c.instance = d.instance AND c.city = d.city
+      WHERE d.instance = 'beijing-shanghai' ORDER BY d.last_at DESC LIMIT 200`).map(r => ({ ...r, leader_ask: num(r.leader_ask), nowcast_p: num(r.nowcast_p) }));
+    const positions = (await db`SELECT p.id, p.dry_run, p.city, p.ymd, p.temp_label, p.entry_price, p.shares, p.cost, p.opened_at, p.metar_phase, p.min_from_obs,
+        p.status, p.exit_price, p.exit_at, p.exit_reason, p.result, p.winner_label, p.resolved_at, p.pnl, p.nowcast_p, p.last_bid, p.last_ask, p.last_price_at,
+        c.timezone
+      FROM sv2_positions p LEFT JOIN sv2_cities c ON c.instance = p.instance AND c.city = p.city
+      WHERE p.instance = 'beijing-shanghai' ORDER BY p.opened_at DESC LIMIT 200`)
+      .map(r => ({ ...r, entry_price: num(r.entry_price), shares: num(r.shares), cost: num(r.cost), exit_price: num(r.exit_price), pnl: num(r.pnl), min_from_obs: num(r.min_from_obs), nowcast_p: num(r.nowcast_p),
+        last_bid: num(r.last_bid), last_ask: num(r.last_ask),
+        // Open positions: current value at the bid and unrealized result.
+        value: r.status === 'open' && r.last_bid != null ? +(Number(r.shares) * Number(r.last_bid)).toFixed(4) : null,
+        upnl: r.status === 'open' && r.last_bid != null ? +(Number(r.shares) * Number(r.last_bid) - Number(r.cost)).toFixed(4) : null }));
     const collapses = (await db`SELECT city, ymd, temp_label, from_ask, to_ask, started_at, metar_phase, min_from_obs
       FROM sv2_collapses WHERE instance = 'beijing-shanghai' ORDER BY started_at DESC LIMIT 200`)
       .map(r => ({ ...r, from_ask: num(r.from_ask), to_ask: num(r.to_ask), min_from_obs: num(r.min_from_obs) }));

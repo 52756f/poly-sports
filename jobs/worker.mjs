@@ -45,8 +45,11 @@ async function takeRequest() {
     await sql`UPDATE ps_job_requests SET status = 'failed', finished_at = now(), summary = 'unbekannter Job' WHERE id = ${req.id}`;
     return true;
   }
-  const res = await runJob(req.job, { trigger: 'dashboard', live: req.live,
-    onStart: runId => sql`UPDATE ps_job_requests SET run_id = ${runId} WHERE id = ${req.id}` });
+  let res;
+  try {
+    res = await runJob(req.job, { trigger: 'dashboard', live: req.live,
+      onStart: runId => sql`UPDATE ps_job_requests SET run_id = ${runId} WHERE id = ${req.id}` });
+  } catch (e) { res = { ok: false, error: `${e.name}: ${e.message}`.slice(0, 1000) }; }
   await sql`UPDATE ps_job_requests SET status = ${res.ok ? 'done' : 'failed'}, finished_at = now(),
     summary = ${res.summary ?? res.error ?? (res.skipped ? 'läuft schon' : null)} WHERE id = ${req.id}`;
   return true;

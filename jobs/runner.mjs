@@ -30,25 +30,35 @@ export async function runJob(name, { trigger = 'manual', live, onStart } = {}) {
   };
 
   const conn = await sql.reserve();
-  const [{ locked }] = await conn`SELECT pg_try_advisory_lock(hashtext(${'ps_job:' + name})) AS locked`;
+  const unlock = async () => {
+    await conn`SELECT pg_advisory_unlock(hashtext(${'ps_job:' + name}))`.catch(() => {});
+    conn.release();
+  };
+  let locked = false;
+  try {
+    [{ locked }] = await conn`SELECT pg_try_advisory_lock(hashtext(${'ps_job:' + name})) AS locked`;
+  } catch (e) { conn.release(); throw e; }
   if (!locked) { conn.release(); log('skipped: already running'); return { ok: false, skipped: true }; }
 
-  const [run] = await sql`INSERT INTO ps_job_runs (job, trigger, live) VALUES (${name}, ${trigger}, ${isLive}) RETURNING id`;
-  runId = run.id;
-  await onStart?.(run.id);
+  // Anything that fails before the job starts must give the lock and the connection back
+  // (otherwise the job reports "already running" until the worker restarts).
+  let run;
+  try {
+    [run] = await sql`INSERT INTO ps_job_runs (job, trigger, live) VALUES (${name}, ${trigger}, ${isLive}) RETURNING id`;
+    runId = run.id;
+    await onStart?.(run.id);
+  } catch (e) { await unlock(); throw e; }
   log(`start (${trigger}${isLive ? ', LIVE' : ', Test'})`);
   const flusher = setInterval(flush, 1500);
   const work = (async () => (await def.load()).run({ live: isLive, log }))();
   // The lock is held until the job really ends, even after a timeout, so it can never run twice.
-  work.catch(() => {}).finally(async () => {
-    await conn`SELECT pg_advisory_unlock(hashtext(${'ps_job:' + name}))`.catch(() => {});
-    conn.release();
-  });
+  const released = work.catch(() => {}).finally(unlock);
 
   let timer;
   const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`timeout after ${def.timeoutSec}s`)), def.timeoutSec * 1000); });
   try {
     const summary = String(await Promise.race([work, timeout]) ?? 'ok').slice(0, 1000);
+    await released; // lock is free again before the caller can request the next run
     await sql`UPDATE ps_job_runs SET finished_at = now(), ok = true, summary = ${summary} WHERE id = ${run.id}`;
     log(`done: ${summary}`);
     return { ok: true, summary };

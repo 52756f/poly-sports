@@ -282,10 +282,12 @@ const pages = {
     const done = d.positions.filter(p => p.result), wins = done.filter(p => p.result === 'win').length;
     const pnl = d.positions.some(p => p.pnl != null) ? d.positions.reduce((a, p) => a + (p.pnl ?? 0), 0) : null;
     const r = st.risk || {};
+    const open = d.positions.filter(p => isNum(p.value));
+    const openVal = open.length ? { value: open.reduce((a, p) => a + p.value, 0), upnl: open.reduce((a, p) => a + p.upnl, 0) } : null;
     $('#scalper-kpis').innerHTML = [
       kpiCard({ label: 'Modus', icon: 'flask-conical', value: st.dry_run ? 'Papier' : 'LIVE', valueClass: st.dry_run ? 'text-warn' : 'text-neg',
         sub: `${esc(st.label)} · Worker ${fresh ? `aktiv, ${fmt.ago(st.updated_at)}` : `<span class="text-neg">steht seit ${fmt.ago(st.updated_at).replace('vor ', '')}</span>`}`, iconClass: 'bg-warn-soft text-warn' }),
-      kpiCard({ label: 'Papier-Gewinn gesamt', icon: 'trending-up', value: fmt.signedUsd(pnl), valueClass: tone(pnl), sub: `${fmt.num(d.positions.length)} Käufe · 5 Shares je Kauf`,
+      kpiCard({ label: 'Papier-Gewinn gesamt', icon: 'trending-up', value: fmt.signedUsd(pnl), valueClass: tone(pnl), sub: `${fmt.num(d.positions.length)} Käufe · 5 Shares je Kauf${openVal ? ` · offen ${fmt.usd(openVal.value)} wert (<span class="${tone(openVal.upnl)}">${fmt.signedUsd(openVal.upnl)}</span>)` : ''}`,
         iconClass: isNum(pnl) && pnl < 0 ? 'bg-neg-soft text-neg' : 'bg-pos-soft text-pos' }),
       kpiCard({ label: 'Trefferquote', icon: 'target', value: done.length ? fmt.pct(wins / done.length) : '—', sub: done.length ? `${wins} von ${done.length} entschieden` : 'noch nichts entschieden' }),
       kpiCard({ label: 'Heute', icon: 'shield', value: fmt.signedUsd(r.pnl_today), valueClass: tone(r.pnl_today),
@@ -323,11 +325,14 @@ const pages = {
       </table></div></div>`;
 
     const cities = [...new Set(d.decisions.map(x => x.city))];
+    const localHm = (ts, tz) => new Date(ts).toLocaleTimeString('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
     dataTable('scalper-decisions', {
       title: 'Entscheidungen im Einstiegsfenster', rows: d.decisions, defaultSort: 'last_at', defaultDir: -1,
       filters: { options: [['ALL', 'Alle'], ['BUY', 'Kaufen'], ...cities.map(c => [c, c])], test: (r, f) => f === 'BUY' ? r.decision === 'BUY' : r.city === f },
       columns: [
-        { key: 'last_at', label: 'Zeit', render: r => `${fmt.dt(r.first_at)}${r.n > 1 ? ` <span class="text-muted">– ${fmt.dt(r.last_at).slice(-5)}</span>` : ''}`, sortValue: r => r.last_at },
+        { key: 'last_at', label: 'Zeit (MEZ)', sortValue: r => r.last_at,
+          render: r => `${fmt.dt(r.first_at)}${r.n > 1 ? ` <span class="text-muted">– ${fmt.dt(r.last_at).slice(-5)}</span>` : ''}`
+            + (r.timezone ? `<div class="text-muted text-xs">${esc(r.city)} ${localHm(r.first_at, r.timezone)}${r.n > 1 ? ` – ${localHm(r.last_at, r.timezone)}` : ''} Ortszeit</div>` : '') },
         { key: 'city', label: 'Stadt' },
         { key: 'decision', label: 'Entscheidung', render: r => decisionBadge(r.decision) },
         { key: 'reason', label: 'Grund', render: r => `<span title="${esc(JSON.stringify(r.detail || {}))}">${esc(reasonLabel(r.reason))}</span>`, text: r => reasonLabel(r.reason), wrap: true },
@@ -342,11 +347,18 @@ const pages = {
     dataTable('scalper-positions', {
       title: 'Papier-Käufe', rows: d.positions, defaultSort: 'opened_at', defaultDir: -1,
       columns: [
-        { key: 'opened_at', label: 'Gekauft', render: r => fmt.dt(r.opened_at), sortValue: r => r.opened_at },
+        { key: 'opened_at', label: 'Gekauft (MEZ)', sortValue: r => r.opened_at,
+          render: r => `${fmt.dt(r.opened_at)}${r.timezone ? `<div class="text-muted text-xs">${esc(r.city)} ${localHm(r.opened_at, r.timezone)} Ortszeit</div>` : ''}` },
         { key: 'city', label: 'Stadt' },
         { key: 'temp_label', label: 'Stufe' },
         { key: 'entry_price', label: 'Preis', align: 'right', render: r => fmt.price(r.entry_price) },
         { key: 'cost', label: 'Einsatz', align: 'right', render: r => fmt.usd(r.cost) },
+        { key: 'last_bid', label: 'Aktuell', align: 'right', sortValue: r => r.status === 'open' ? r.last_bid : null,
+          render: r => r.status !== 'open' ? '<span class="text-muted">—</span>' : isNum(r.last_bid)
+            ? `${fmt.price(r.last_bid)} <span class="text-muted text-xs">Geld · Brief ${fmt.price(r.last_ask)}</span><div class="text-muted text-xs">${fmt.ago(r.last_price_at)}</div>`
+            : '<span class="text-muted">noch kein Kurs</span>' },
+        { key: 'value', label: 'Wert jetzt', align: 'right', sortValue: r => r.value,
+          render: r => isNum(r.value) ? `${fmt.usd(r.value)}<div class="text-xs ${tone(r.upnl)}">${fmt.signedUsd(r.upnl)} offen</div>` : '<span class="text-muted">—</span>' },
         { key: 'nowcast_p', label: 'Nowcast', align: 'right', render: r => fmt.pct(r.nowcast_p) },
         { key: 'metar_phase', label: 'Phase', render: r => `${phaseBadge(r.metar_phase)} <span class="text-muted text-xs">${isNum(r.min_from_obs) ? r.min_from_obs + ' min' : ''}</span>` },
         { key: 'status', label: 'Stand', render: r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren')
@@ -413,7 +425,7 @@ const pages = {
         { key: 'value', label: 'Wert', align: 'right', render: r => fmt.usd(r.value) },
         { key: 'pnl', label: 'Gewinn', align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
       ],
-      empty: ['wallet', 'Keine offenen Positionen', 'Polymarket meldet derzeit keine offenen Positionen auf Deposit- oder Proxy-Wallet.'],
+      empty: ['wallet', 'Keine offenen Positionen', 'Polymarket meldet derzeit keine offenen Positionen auf dem Deposit-Wallet.'],
     });
   },
 

@@ -8,7 +8,8 @@ const num = v => (v === null || v === undefined || v === '' ? null : Number(v));
 const iso = v => { if (!v) return null; const d = new Date(/^\d+$/.test(String(v)) ? Number(v) : v); return isNaN(d) ? null : d; };
 
 export async function run() {
-  const wallets = [['Deposit', process.env.DEPOSIT_WALLET], ['Proxy', process.env.PROXY_WALLET]].filter(([, a]) => /^0x[0-9a-fA-F]{40}$/.test(a ?? ''));
+  // Only the bot's deposit wallet. PROXY_WALLET is the user's browser account — not relevant for the bots (user, 2026-12-05).
+  const wallets = [['Deposit', process.env.DEPOSIT_WALLET]].filter(([, a]) => /^0x[0-9a-fA-F]{40}$/.test(a ?? ''));
   const balances = [];
   for (const [label, address] of wallets) balances.push({ address, label, pusd: await pusdBalance(address) });
 
@@ -31,6 +32,7 @@ export async function run() {
     for (const b of balances) await tx`
       INSERT INTO ps_wallets (address, label, pusd, updated_at) VALUES (${b.address}, ${b.label}, ${b.pusd}, now())
       ON CONFLICT (address) DO UPDATE SET label = EXCLUDED.label, pusd = EXCLUDED.pusd, updated_at = now()`;
+    await tx`DELETE FROM ps_wallets WHERE NOT (address = ANY(${balances.map(b => b.address)}))`;
     await tx`DELETE FROM ps_positions`;
     if (positions.length) await tx`INSERT INTO ps_positions ${tx(positions)}`;
   });
