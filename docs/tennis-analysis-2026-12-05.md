@@ -1,0 +1,84 @@
+# Tennis: Backtest auf Polymarket-Historie (2026-12-05)
+
+Anlass: Die Papier-Ergebnisse im Tennis liefen ins Minus, vor allem Strategie B (Rangliste). Strategie A: 28 von 38 gewonnen, +0,95 $. Strategie B: 3 von 9 gewonnen, −4,95 $. B hatte jedes Mal den Außenseiter gekauft.
+Frage: Wo verschätzt sich der Polymarket-Preis, und hilft die Rangliste oder eine Buchmacher-Quote?
+
+## Daten
+- **`ps_tennis_history`** (Migration 010), gesammelt mit `tools/tennis-history.mjs [since]`.
+  - Inhalt: abgeschlossene Polymarket-Einzel (Moneyline, atp/wta/itf, ohne Doppel) mit Gewinner und **letztem Preis vor Spielbeginn**.
+  - Quelle für den Preis: CLOB `/prices-history` mit festem Fenster `startTs/endTs`. Mit `interval=max` liefert der Endpunkt für geschlossene Märkte nichts.
+  - Spielbeginn: Bei ITF steht oft nur ein Datum (00:00). Dann gilt „4 h vor Marktschluss“, gespeichert als `start_exact = false`.
+- **Fallstricke beim Sammeln:**
+  - Gamma-Listen brechen bei großem Offset ab, deshalb wird Tag für Tag gelistet. Zählungen über Offset waren zu niedrig.
+  - Das Enddatum eines Events liegt etwa 1 Woche nach dem Spiel, deshalb sucht der Sammler bis 10 Tage in die Zukunft.
+  - Ein Preis von **genau 0,50** heißt: Der Markt wurde nie gehandelt. Diese Spiele (563 ITF) werden ausgeschlossen.
+- **Umfang:** 11.153 Spiele mit Preis (Sept. bis 5. Dez., Schwerpunkt November). 7.380 davon mit Platzierung beider Spieler aus den hochgeladenen ATP/WTA-Listen.
+- **`ps_tennis_bookodds`** (Migration 012): Bet365-Quoten vor Spielbeginn von SofaSport für 126 ITF-Spiele vom 4.12. Gesammelt mit `tools/sofa-itf-test.mjs <datum> [max]`.
+- **Auswertung:** `tools/tennis-backtest.mjs [aufschlag=0.01] [seit=YYYY-MM-DD]`, nur lesend.
+  - Kauf = Preis vor Spielbeginn + 1 Cent, 5 Shares. Gebühren nicht eingerechnet.
+  - z = (Siege − Σ Preis) / √Σ p(1−p). Werte unter −2 gelten als Todeszone ☠, über +2 als ★.
+
+## Ergebnisse
+
+### 1. Todeszonen nach Preis
+Ranglistenunabhängig, also belastbar. 11.000 Spiele.
+
+**ITF:** Außenseiter sind zu teuer, sie gewinnen seltener als bezahlt.
+
+| Preis | gewinnt | bezahlt | z |
+|---|---|---|---|
+| 0,00–0,10 | 2–6 % | 5–9 % | −2,5 / −2,9 |
+| 0,20–0,30 | 19–23 % | 24–28 % | −2,8 / −3,6 |
+| 0,45–0,50 | 42,5 % | 48,8 % | −4,7 |
+
+Spiegelbild: ITF-Favoriten zu 0,50–0,55 gewinnen 57 % (z +3,0), zu 0,70–0,80 drei bis vier Punkte mehr als ihr Preis. Strategie A (Favorit 0,60–0,85): ITF +1,3 % ROI.
+
+**ATP/WTA:** keine einzelne Todeszone. Favoriten zu 0,50–0,80 sind durchweg leicht zu teuer (−2 bis −6 %), ab 0,80 leicht im Plus. Strategie A: −2,3 % ROI.
+
+**Turnierstufen** (kleine Stichproben): M25-Favorit 0,7–0,8 ★ (+9,8 %), W35-Favorit ≥ 0,8 ☠.
+
+**Verhältnis der Quoten** (Favorit/Außenseiter = Kurs Außenseiter / Kurs Favorit, entspricht dem Favoritenpreis): ITF 2,0–3,0 (Preis 0,67–0,75) Favorit 76,8 % gegen 71,1 % bezahlt (806 Spiele, ohne Aufschlag). ATP/WTA ohne Vorteil.
+
+**Echte Tennis-Trades** (Tabelle `trades`, 589): Kaufpreis 0,45–0,60 ergab +136 $, Kaufpreis 0,65–0,80 ergab −75 $ (230 Trades).
+
+### 2. Rangliste: Vorteil war eine Rückblick-Verzerrung
+- **November:** Sehr stark. Exponent 1 statt 0,35: +13 % ROI. Favorit ≥ 3× besser platziert: +11 %. Favorit schlechter platziert: −17 %.
+- **Verzerrung:** Die Listen sind vom 30.11.; ihre Punkte enthalten die November-Ergebnisse.
+- **Ehrliche Prüfung nur mit Spielen ab 1.12.** (1.004 Spiele): Der besser Platzierte gewinnt nicht öfter als der Markt sagt (−3 bis −1 Punkte; nur bei Abstand ≥ 3× +4,7, aber nur 61 Spiele).
+
+| Strategie (Spiele ab 1.12.) | ITF | ATP/WTA |
+|---|---|---|
+| A | −2,6 % (397) | −0,3 % (109) |
+| B (Exponent 0,35) | +2,7 % (213) | −16,6 % (85) |
+| B mit Exponent 1 | +9,6 % (203) | −8,9 % (78) |
+
+Bei rund 200 Käufen liegt der Zufall bei etwa ±9 % ROI.
+
+- **These des Users** (ab Platz 150 kann jeder jeden schlagen): Bei kleinem Abstand (< 1,5×) sagt die Rangliste dort nichts. Das bestätigen beide Zeiträume.
+
+### 3. Bet365 (SofaSport) gegen Polymarket bei ITF (126 Spiele, 4.12.)
+- **Log-Loss:** Polymarket 0,517, Bet365 0,537, Mittel 0,526. **Brier:** 0,176 / 0,184 / 0,180. Kleiner ist jeweils besser: **Polymarket sagt ITF besser voraus als Bet365.**
+- Spieler, die Bet365 3–6 Cent höher sah, gewannen seltener (24 % gegen 30 % bezahlt).
+- **Folge:** Bet365 taugt nicht als Vergleichswert für B, ein Kauf von SofaSport lohnt sich dafür nicht.
+- **Verbrauch:** 155 der 200 Gratis-Abrufe im Dezember. Feste Sperre bei 10 übrigen Abrufen, `lib/sofasport.mjs`.
+
+## Umgesetzt (Papiermodus, User 2026-12-05)
+Definiert in `lib/tennis-strategies.mjs`. Ein Signal kann mehrere Strategien tragen.
+
+| | Kauft |
+|---|---|
+| A | Favorit 0,60–0,85 (unverändert, Vergleichswert) |
+| B | Rangliste ^0,35, aber bei ITF nicht in den Außenseiter-Todeszonen 0,20–0,30 und 0,45–0,50 |
+| C | ITF-Favorit 0,70–0,80 |
+| D | ITF-Favorit 0,50–0,55 oder 0,70–0,80; ATP/WTA-Favorit 0,80–0,95 |
+| E | Favorit 0,60–0,85, mindestens 3× besser platziert |
+| F | nur ITF: Rangliste mit Exponent 1 (prüft, ob der Dezember-Hinweis echt ist) |
+| Z | Gegenprobe: ATP/WTA-Favorit 0,50–0,80; muss verlieren, wenn die Analyse stimmt |
+
+**Vorrang:** B und F auf dem Außenseiter gegen A auf dem Favoriten: Es kaufen die Favoriten-Strategien (vorher wurde gar nicht gekauft). B/F auf dem Außenseiter ohne A: B/F kaufen, die Favoriten-Strategien setzen aus.
+
+## Offen
+- Nach 1–2 Wochen Papiermodus: Strategien vergleichen (Dashboard Tennis: „Auswertung im Papiermodus“, Linie pro Strategie). Z ist der Kontrollwert.
+- Gebühren sind im Backtest nicht eingerechnet. Echte Taker-Gebühr bei einem Test-Kauf: ≈ 3 % des Einsatzes.
+- Rangliste: Jede Woche neu hochladen. Ehrliche Tests immer nur mit Spielen nach dem Datum der Liste (`tennis-backtest.mjs 0.01 <tag nach Listendatum>`).
+- Belag ist in den Polymarket-Daten nicht enthalten (SofaSport hätte `groundType`).

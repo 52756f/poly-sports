@@ -15,7 +15,7 @@ import { devig, BudgetError } from '../lib/statsapi.mjs';
 import { teamScore, MATCH_MIN } from '../lib/teams.mjs';
 
 const WINDOW_H = 12, MIN_LEAD_MIN = 30, NO_ODDS_RETRY_H = 2, KICKOFF_TOL_MIN = 180;
-const MAX_PAID_PER_RUN = 4;                         // spread the daily cap over the day
+const MAX_PAID_PER_RUN = 2;                         // spread the daily cap (15) over the day: 2/run × hourly (was 4 until 2026-12-05)
 const PREF = [['pinnacle', 'pinnacle'], ['betfair_ex_eu', 'betfair-exchange']];   // fair-probability source order
 
 const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');

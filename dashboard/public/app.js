@@ -9,6 +9,36 @@ let currentPage = 'overview';
 let lastUpdate = 0;
 const charts = {};
 
+// ── DOM patching ─────────────────────────────────────────────────────────────
+// el.html = '…' renders like innerHTML but only patches what changed (user 2026-12-05: the 30-s refresh rebuilt
+// everything — charts re-animated, selection/hover/scroll got lost). Kept as is: unchanged nodes, chart canvases,
+// rendered lucide icons (<svg data-lucide>) for the same <i data-lucide>, the value of a focused input.
+function patchNode(a, b) {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) {
+    if (a.nodeName === 'svg' && b.nodeName === 'I' && b.dataset?.lucide && a.getAttribute('data-lucide') === b.dataset.lucide) return;
+    a.replaceWith(b); return;
+  }
+  if (a.nodeType === Node.TEXT_NODE || a.nodeType === Node.COMMENT_NODE) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+  if (a.nodeType !== Node.ELEMENT_NODE || a.nodeName === 'CANVAS') return;   // Chart.js owns the canvas
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  if (a.nodeName === 'INPUT' || a.nodeName === 'TEXTAREA') { if (a !== document.activeElement && a.value !== b.value) a.value = b.value; return; }
+  patchChildren(a, b);
+}
+function patchChildren(a, b) {
+  const old = [...a.childNodes], neu = [...b.childNodes];
+  let i = 0, j = 0;
+  for (; j < neu.length; j++, i++) {
+    while (old[i]?.nodeName === 'CANVAS' && neu[j].nodeName !== 'CANVAS') i++;   // never drop a live chart canvas
+    if (i < old.length) patchNode(old[i], neu[j]); else a.appendChild(neu[j]);
+  }
+  for (; i < old.length; i++) if (old[i].nodeName !== 'CANVAS') old[i].remove();
+}
+Object.defineProperty(Element.prototype, 'html', {
+  get() { return this.innerHTML; },
+  set(v) { const t = document.createElement('template'); t.innerHTML = v; patchChildren(this, t.content); },
+});
+
 // ── Formatting ───────────────────────────────────────────────────────────────
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
@@ -120,7 +150,7 @@ function dataTable(id, opts) {
   const cards = view.map(r => `<div class="p-4 space-y-2 ${opts.rowClass ? opts.rowClass(r) : ''}">
       ${opts.columns.map(c => `<div class="flex justify-between gap-4 text-sm"><span class="text-muted">${esc(c.label)}</span><span class="text-right ${c.align === 'right' ? 'num' : ''}">${cell(c, r)}</span></div>`).join('')}</div>`).join('');
 
-  el.innerHTML = `<div class="card overflow-hidden">
+  el.html = `<div class="card overflow-hidden">
     <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <h2 class="font-semibold">${esc(opts.title)}</h2>
@@ -162,9 +192,8 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
 
 function renderChart(id, build, empty) {
   const box = document.getElementById(id);
-  charts[id]?.destroy(); delete charts[id];
-  if (!build) { box.innerHTML = emptyState(...empty); icons(); return; }
-  box.innerHTML = '<canvas></canvas>';
+  if (!build) { charts[id]?.destroy(); delete charts[id]; box.innerHTML = emptyState(...empty); icons(); return; }
+  const live = charts[id] && box.contains(charts[id].canvas) ? charts[id] : null;
   const grid = cssVar('--border'), ink = cssVar('--muted');
   const cfg = build();
   cfg.options = {
@@ -176,6 +205,11 @@ function renderChart(id, build, empty) {
     },
     ...cfg.options,
   };
+  if (live && live.config.type === cfg.type) {          // refresh: swap data, no re-animation
+    live.data = cfg.data; live.options = cfg.options; live.update('none'); return;
+  }
+  charts[id]?.destroy(); delete charts[id];
+  box.innerHTML = '<canvas></canvas>';
   charts[id] = new Chart($('canvas', box), cfg);
 }
 
@@ -216,11 +250,11 @@ const reasonLabel = r => REASONS[r] || (String(r).startsWith('BUY') ? r.replace(
 
 const pages = {
   async overview() {
-    $('#kpis').innerHTML ||= kpiSkeleton();
+    $('#kpis').html ||= kpiSkeleton();
     const d = await api('api/overview');
     const k = d.kpis || {};
     const noData = d.kpis ? '' : 'Noch keine Daten';
-    $('#kpis').innerHTML = [
+    $('#kpis').html = [
       kpiCard({ label: 'Guthaben (pUSD)', icon: 'wallet', value: fmt.usd(k.balance), sub: noData || (k.proxy_balance > 0.01 ? `+ ${fmt.usd(k.proxy_balance)} auf Proxy-Wallet` : 'Deposit-Wallet') }),
       kpiCard({ label: 'Offene Positionen', icon: 'layers', value: fmt.usd(k.positions_value), sub: noData || `${fmt.num(k.positions_count)} Positionen${k.redeemable_value > 0.01 ? ` · ${fmt.usd(k.redeemable_value)} einlösbar` : ''}` }),
       kpiCard({ label: 'Gewinn heute', icon: 'trending-up', value: fmt.signedUsd(k.pnl_today), valueClass: tone(k.pnl_today), sub: noData || 'letzte 24 h, Deposit-Wallet',
@@ -233,7 +267,7 @@ const pages = {
       data: { labels: d.pnl.map(p => p.date), datasets: [{ data: d.pnl.map(p => p.pnl), borderColor: cssVar('--chart-1'), backgroundColor: cssVar('--accent-soft'), fill: true, tension: 0.3, pointRadius: 0 }] },
     }) : null, ['line-chart', 'Noch kein Verlauf', 'Sobald Trades abgeschlossen sind, erscheint hier der Gewinn-Verlauf.']);
 
-    $('#bots').innerHTML = d.bots.map(b => `<div class="flex items-center justify-between gap-3 p-3 rounded-lg bg-elevated/50">
+    $('#bots').html = d.bots.map(b => `<div class="flex items-center justify-between gap-3 p-3 rounded-lg bg-elevated/50">
       <div class="flex items-center gap-3">
         <i data-lucide="${b.id === 'tennis' ? 'target' : 'goal'}" class="w-5 h-5 text-muted"></i>
         <div><div class="text-sm font-medium text-ink">${esc(catLabel[b.id])}</div>
@@ -248,7 +282,7 @@ const pages = {
   },
 
   async tennis() {
-    $('#tennis-table').innerHTML ||= tableSkeleton();
+    $('#tennis-table').html ||= tableSkeleton();
     await renderSignalStats('tennis');
     const { signals } = await api('api/signals?sport=tennis');
     dataTable('tennis-table', {
@@ -259,7 +293,7 @@ const pages = {
   },
 
   async football() {
-    $('#football-table').innerHTML ||= tableSkeleton();
+    $('#football-table').html ||= tableSkeleton();
     await renderSignalStats('football');
     const { signals } = await api('api/signals?sport=football');
     const leagues = [...new Set(signals.map(s => s.league).filter(Boolean))].sort();
@@ -274,17 +308,17 @@ const pages = {
   },
 
   async scalper() {
-    $('#scalper-kpis').innerHTML ||= kpiSkeleton();
+    $('#scalper-kpis').html ||= kpiSkeleton();
     const d = await api('api/scalper');
     const st = d.status;
-    if (!st) { $('#scalper-kpis').innerHTML = `<div class="card sm:col-span-2 xl:col-span-4">${emptyState('cloud-sun', 'Worker noch nicht gelaufen', 'Der ScalperV2-Worker hat noch keinen Status geschrieben.')}</div>`; return; }
+    if (!st) { $('#scalper-kpis').html = `<div class="card sm:col-span-2 xl:col-span-4">${emptyState('cloud-sun', 'Worker noch nicht gelaufen', 'Der ScalperV2-Worker hat noch keinen Status geschrieben.')}</div>`; return; }
     const fresh = Date.now() - new Date(st.updated_at).getTime() < 3 * 60_000;
     const done = d.positions.filter(p => p.result), wins = done.filter(p => p.result === 'win').length;
     const pnl = d.positions.some(p => p.pnl != null) ? d.positions.reduce((a, p) => a + (p.pnl ?? 0), 0) : null;
     const r = st.risk || {};
     const open = d.positions.filter(p => isNum(p.value));
     const openVal = open.length ? { value: open.reduce((a, p) => a + p.value, 0), upnl: open.reduce((a, p) => a + p.upnl, 0) } : null;
-    $('#scalper-kpis').innerHTML = [
+    $('#scalper-kpis').html = [
       kpiCard({ label: 'Modus', icon: 'flask-conical', value: st.dry_run ? 'Papier' : 'LIVE', valueClass: st.dry_run ? 'text-warn' : 'text-neg',
         sub: `${esc(st.label)} · Worker ${fresh ? `aktiv, ${fmt.ago(st.updated_at)}` : `<span class="text-neg">steht seit ${fmt.ago(st.updated_at).replace('vor ', '')}</span>`}`, iconClass: 'bg-warn-soft text-warn' }),
       kpiCard({ label: 'Papier-Gewinn gesamt', icon: 'trending-up', value: fmt.signedUsd(pnl), valueClass: tone(pnl), sub: `${fmt.num(d.positions.length)} Käufe · 5 Shares je Kauf${openVal ? ` · offen ${fmt.usd(openVal.value)} wert (<span class="${tone(openVal.upnl)}">${fmt.signedUsd(openVal.upnl)}</span>)` : ''}`,
@@ -296,7 +330,7 @@ const pages = {
 
     const phaseBadge = ph => ({ hard: badge('badge-neg', 'gesperrt (Meldung)'), pre: badge('badge-warn', 'vor Meldung'), post: badge('badge-pos', 'nach Meldung'), free: badge('badge-neutral', 'frei') })[ph] || badge('badge-neutral', '—');
     const row = (k, v) => `<div class="flex justify-between gap-4 text-sm py-1"><span class="text-muted">${k}</span><span class="text-ink num text-right">${v}</span></div>`;
-    $('#scalper-cities').innerHTML = (st.cities || []).map(c => `<div class="card p-6">
+    $('#scalper-cities').html = (st.cities || []).map(c => `<div class="card p-6">
       <div class="flex items-center justify-between gap-2">
         <h2 class="font-semibold">${esc(c.city)} <span class="text-muted font-normal text-sm">${esc(c.station?.icao || '')}</span></h2>
         ${c.inWindow ? badge('badge-pos', 'Einstiegsfenster') : c.idle ? badge('badge-neutral', 'Pause') : badge('badge-info', 'beobachtet')}
@@ -311,7 +345,7 @@ const pages = {
         ${c.decision ? row('Entscheidung', esc(reasonLabel(c.decision.replace(/^SKIP /, '')))) : ''}
       </div></div>`).join('');
 
-    $('#scalper-phase').innerHTML = `<div class="card overflow-hidden">
+    $('#scalper-phase').html = `<div class="card overflow-hidden">
       <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-semibold">Auswertung nach METAR-Phase</h2>
         <span class="text-xs text-muted">Wann wurde gekauft, wann stürzten Kurse ab? Zeigt, ob die Fallen wirklich um die Meldung herum zuschnappen.</span>
@@ -388,7 +422,7 @@ const pages = {
     const sum = (f) => p.length ? p.reduce((a, r) => a + (Number(r[f]) || 0), 0) : null;
     const value = p.length ? p.reduce((a, r) => a + (r.current ?? 0) * (r.shares ?? 0), 0) : null;
     const cost = sum('cost');
-    $('#politics-kpis').innerHTML = [
+    $('#politics-kpis').html = [
       kpiCard({ label: 'Positionen', icon: 'landmark', value: fmt.num(p.length), sub: 'offen' }),
       kpiCard({ label: 'Aktueller Wert', icon: 'wallet', value: fmt.usd(value), sub: p.length ? 'zu aktuellen Preisen' : 'Noch keine Daten' }),
       kpiCard({ label: 'Einsatz', icon: 'coins', value: fmt.usd(cost), sub: p.length ? 'Kosten gesamt' : 'Noch keine Daten', iconClass: 'bg-warn-soft text-warn' }),
@@ -410,7 +444,7 @@ const pages = {
   },
 
   async positions() {
-    $('#positions-table').innerHTML ||= tableSkeleton();
+    $('#positions-table').html ||= tableSkeleton();
     const { positions } = await api('api/positions');
     dataTable('positions-table', {
       title: 'Offene Positionen', rows: positions, filters: catFilter(positions), defaultSort: 'value', defaultDir: -1,
@@ -430,7 +464,7 @@ const pages = {
   },
 
   async history() {
-    $('#history-table').innerHTML ||= tableSkeleton();
+    $('#history-table').html ||= tableSkeleton();
     const { trades } = await api('api/history');
     const by = {};
     for (const t of trades) by[t.category] = (by[t.category] || 0) + (Number(t.pnl) || 0);
@@ -464,7 +498,7 @@ const pages = {
     const box = $('#logs-box');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     const cls = { ERROR: 'text-neg', WARN: 'text-warn', INFO: 'text-ink-2', DEBUG: 'text-muted' };
-    box.innerHTML = lines.length
+    box.html = lines.length
       ? lines.map(l => `<div class="${cls[l.level] || ''} whitespace-pre">${esc(l.text)}</div>`).join('')
       : emptyState('scroll-text', 'Keine Log-Einträge', 'Für diesen Filter gibt es noch keine Einträge.');
     if (atBottom) box.scrollTop = box.scrollHeight;
@@ -480,7 +514,7 @@ const pages = {
       : j.last_ok === false ? badge('badge-neg', 'Fehler')
       : j.last_ok ? badge('badge-pos', 'OK') : badge('badge-neutral', 'Noch nicht gelaufen');
     const mode = live => modeBadge(live ? 'LIVE' : 'DRY');   // same look as the scanners' mode
-    $('#jobs-cards').innerHTML = d.jobs.length ? d.jobs.map(j => `<div class="card p-6">
+    $('#jobs-cards').html = d.jobs.length ? d.jobs.map(j => `<div class="card p-6">
         <div class="flex items-center justify-between gap-2"><h2 class="font-semibold font-mono">${esc(j.name)}</h2><div class="flex gap-1.5">${mode(j.live)}${state(j)}</div></div>
         <p class="text-sm text-ink-2 mt-1">${esc(j.description)}</p>
         <div class="mt-3">
@@ -519,7 +553,7 @@ const pages = {
       return row(t.tour.toUpperCase(), `${fmt.num(t.players)} Spieler · ${stand}`);
     };
     const rkOld = rk.tours.some(t => !t.uploaded_at || (Date.now() - new Date(t.uploaded_at).getTime()) / 86400000 > 8);
-    $('#status-cards').innerHTML = [
+    $('#status-cards').html = [
       `<div class="card p-6" id="convert-card">${convertCardSkeleton()}</div>`,
       `<div class="card p-6"><div class="flex items-center justify-between"><h2 class="font-semibold">Tennis-Ranglisten</h2>${rkOld ? badge('badge-warn', 'Hochladen') : badge('badge-pos', 'Aktuell')}</div>
         <div class="mt-3">${rk.tours.map(rkRow).join('')}</div>
@@ -551,10 +585,14 @@ const pages = {
   },
 };
 
+// Strategy line colours: 'alle' is --chart-1; strategies A, B, C, D use --chart-2…5, E the secondary text colour,
+// the dead-zone control Z red.
+const lineColor = (i, key) => (key === 'Z' ? '--neg' : key === 'F' ? '--muted' : i < 4 ? `--chart-${i + 2}` : '--text-2');
+
 async function renderSignalStats(sport) {
   const st = await api(`api/signals/stats?sport=${sport}`);
   const head = ['Strategie', 'Signale', 'Entschieden', 'Trefferquote', 'Ø Preis', `Papier-Gewinn (${st.shares} Shares)`, 'Rendite'];
-  $(`#${sport}-stats`).innerHTML = `<div class="card overflow-hidden">
+  $(`#${sport}-stats`).html = `<div class="card overflow-hidden">
     <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
       <h2 class="font-semibold">Auswertung im Papiermodus</h2>
       <span class="text-xs text-muted">Jedes Kaufsignal so gerechnet, als wären ${st.shares} Shares zum Signalpreis gekauft worden. Trefferquote über dem Ø Preis = Gewinn.</span>
@@ -562,7 +600,7 @@ async function renderSignalStats(sport) {
     <div class="overflow-x-auto"><table class="w-full text-sm">
       <thead><tr>${head.map((h, i) => `<th class="th ${i ? 'text-right' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${st.stats.map(x => `<tr class="hover:bg-elevated/60">
-        <td class="td ${/^(A|B) \(/.test(x.label) ? 'font-semibold text-ink' : 'text-ink-2'}">${esc(x.label)}</td>
+        <td class="td ${/^[A-Z] \(/.test(x.label) ? 'font-semibold text-ink' : 'text-ink-2'}">${esc(x.label)}</td>
         <td class="td text-right num">${fmt.num(x.signals)}</td>
         <td class="td text-right num">${fmt.num(x.resolved)}${x.resolved ? ` <span class="text-muted">(${x.wins}/${x.losses})</span>` : ''}</td>
         <td class="td text-right num ${x.hit !== null && x.avg_price !== null ? (x.hit > x.avg_price ? 'text-pos' : 'text-neg') : ''}">${fmt.pct(x.hit)}</td>
@@ -575,10 +613,9 @@ async function renderSignalStats(sport) {
         <h2 class="font-semibold">Laufende Auswertung: Papier-Gewinn kumuliert</h2>
         <span class="text-xs text-muted">${fmt.num(st.decided.length)} entschieden · ${fmt.num(st.pending)} gestartet, Ergebnis ausstehend · ${fmt.num(st.upcoming)} noch nicht gestartet</span>
       </div>
-      <div class="flex gap-4 text-xs text-muted mt-2">
+      <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted mt-2">
         <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-1)"></span> alle</span>
-        <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-2)"></span> A (Favorit)</span>
-        <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-3)"></span> B (${sport === 'tennis' ? 'Rangliste' : 'Buchmacher'})</span>
+        ${st.lines.map((l, i) => `<span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(${lineColor(i, l.key)})"></span> ${esc(l.label)}</span>`).join('')}
       </div>
       <div id="${sport}-pnl-chart" class="mt-4 h-64"></div>
     </div>
@@ -588,8 +625,7 @@ async function renderSignalStats(sport) {
     type: 'line',
     data: { labels: tl.map(x => fmt.dt(x.t)), datasets: [
       { label: 'alle', data: tl.map(x => x.all), borderColor: cssVar('--chart-1'), tension: 0.2, pointRadius: tl.length > 40 ? 0 : 2 },
-      { label: 'A', data: tl.map(x => x.a), borderColor: cssVar('--chart-2'), tension: 0.2, pointRadius: 0 },
-      { label: 'B', data: tl.map(x => x.b), borderColor: cssVar('--chart-3'), tension: 0.2, pointRadius: 0 },
+      ...st.lines.map((l, i) => ({ label: l.key, data: tl.map(x => x.s[l.key] ?? 0), borderColor: cssVar(lineColor(i, l.key)), tension: 0.2, pointRadius: 0 })),
     ] },
     options: { plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), callbacks: { label: c => `${c.dataset.label}: ${fmt.signedUsd(c.parsed.y)}` } } } },
   }) : null, ['line-chart', 'Noch nichts entschieden', 'Sobald die ersten Kaufsignale entschieden sind, erscheint hier der Verlauf.']);
@@ -616,13 +652,13 @@ async function loadConvert() {
   const el = $('#convert-card');
   if (!el) return;
   const d = await api('api/convert').catch(() => null);
-  if (!d) { el.innerHTML = `<h2 class="font-semibold">USDC.e → pUSD</h2><p class="text-sm text-neg mt-2">Status nicht lesbar.</p>`; return; }
+  if (!d) { el.html = `<h2 class="font-semibold">USDC.e → pUSD</h2><p class="text-sm text-neg mt-2">Status nicht lesbar.</p>`; return; }
   const q = d.request, busy = q && (q.status === 'pending' || q.status === 'running');
   const st = !q ? '' : busy ? badge('badge-warn', q.status === 'pending' ? 'wartet auf Worker' : 'läuft')
     : q.status === 'done' ? badge('badge-pos', 'fertig') : badge('badge-neg', 'Fehler');
   const can = !busy && d.usdce !== null && d.usdce >= 0.1;
   const row = (k, v) => `<div class="flex justify-between gap-4 text-sm py-1"><span class="text-muted">${k}</span><span class="text-ink num text-right">${v}</span></div>`;
-  el.innerHTML = `<div class="flex items-center justify-between"><h2 class="font-semibold">USDC.e → pUSD</h2>${st}</div>
+  el.html = `<div class="flex items-center justify-between"><h2 class="font-semibold">USDC.e → pUSD</h2>${st}</div>
     <div class="mt-3">${row('USDC.e (Deposit Wallet)', d.usdce === null ? '—' : fmt.usd(d.usdce))}${row('pUSD (Deposit Wallet)', d.pusd === null ? '—' : fmt.usd(d.pusd))}</div>
     <button id="convert-btn" class="btn mt-4 ${can ? '' : 'opacity-50 cursor-not-allowed'}" ${can ? '' : 'disabled'}>
       <i data-lucide="repeat" class="w-4 h-4"></i>${busy ? 'Läuft …' : 'Jetzt umwandeln'}</button>
@@ -671,7 +707,7 @@ async function load(page = currentPage) {
   } catch (e) {
     if (e.message !== 'unauthorized') {
       const target = $(`#page-${page} > div:last-child`) || $(`#page-${page}`);
-      target.innerHTML = `<div class="card">${errorState(e)}</div>`;
+      target.html = `<div class="card">${errorState(e)}</div>`;
     }
   } finally {
     btn.classList.remove('animate-spin');
@@ -693,9 +729,9 @@ function route() {
 
 function tickUpdated() {
   const el = $('#updated');
-  if (!lastUpdate) { el.innerHTML = ''; return; }
+  if (!lastUpdate) { el.html = ''; return; }
   const s = Math.round((Date.now() - lastUpdate) / 1000);
-  el.innerHTML = `<span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-pos opacity-60"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-pos"></span></span>
+  el.html = `<span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-pos opacity-60"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-pos"></span></span>
     <span class="hidden sm:inline">Aktualisiert vor ${s} s</span>`;
 }
 
@@ -747,7 +783,9 @@ $$('#page-logs .pill').forEach(b => b.onclick = () => {
 });
 window.addEventListener('hashchange', route);
 setInterval(tickUpdated, 1000);
-setInterval(() => { if (!document.hidden && !$('#app').classList.contains('hidden')) load(); }, REFRESH_MS);
+// Auto refresh — not while the user is selecting text or typing (it would get in the way of reading).
+const userBusy = () => String(window.getSelection?.() ?? '').length > 0 || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.nodeName);
+setInterval(() => { if (!document.hidden && !$('#app').classList.contains('hidden') && !userBusy()) load(); }, REFRESH_MS);
 
 icons();
 (async () => {

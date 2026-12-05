@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { TENNIS_STRATEGIES, strategyKeys } from '../lib/tennis-strategies.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(HERE, '..', '.env');
@@ -292,11 +293,14 @@ const api = {
     const tiers = sport === 'tennis' ? ['atp', 'wta', 'itf']
       : Object.entries(rows.reduce((a, r) => (a[r.tier] = (a[r.tier] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
     const SH = 5;
+    // Strategy lines: tennis has several paper strategies (a signal can carry "A+C+D"), football A/B.
+    const lines = sport === 'tennis' ? TENNIS_STRATEGIES.map(x => ({ key: x.key, label: x.label }))
+      : [{ key: 'A', label: 'A (Favorit)' }, { key: 'B', label: 'B (Buchmacher)' }];
+    const has = (r, k) => strategyKeys(r.strategy).includes(k);
     const groups = [
       ['Alle Kaufsignale', () => true],
-      ['A (Favorit)', r => r.strategy === 'A' || r.strategy === 'A+B'],
-      [sport === 'tennis' ? 'B (Rangliste)' : 'B (Buchmacher)', r => r.strategy === 'B' || r.strategy === 'A+B'],
-      ['nur A', r => r.strategy === 'A'], ['nur B', r => r.strategy === 'B'], ['A+B', r => r.strategy === 'A+B'],
+      ...lines.map(l => [l.label, r => has(r, l.key)]),
+      ...(sport === 'football' ? [['nur A', r => r.strategy === 'A'], ['nur B', r => r.strategy === 'B'], ['A+B', r => r.strategy === 'A+B']] : []),
       // Women's football did best in the past real trades (user, 2026-12-04): own rows (league name with "Frauen" or a women's league code).
       ...(sport === 'football' ? [['Frauen', r => WOMEN.test(r.tier ?? '')], ['Männer', r => !WOMEN.test(r.tier ?? '')]] : []),
       ...tiers.map(t => [`${sport === 'tennis' ? 'Tour' : 'Liga'} ${String(t).toUpperCase()}`, r => r.tier === t]),
@@ -313,22 +317,22 @@ const api = {
         hit: wins + losses ? wins / (wins + losses) : null,
         avg_price: done.length ? done.reduce((a, r) => a + N(r.pm_price), 0) / done.length : null,
         pnl: done.length ? pnl : null, roi: stake ? pnl / stake : null };
-    }).filter(s => s.signals > 0 || s.label.startsWith('A (') || s.label.startsWith('B (') || s.label === 'Frauen');
+    }).filter(s => s.signals > 0 || lines.some(l => l.label === s.label) || s.label === 'Frauen');
     // Running evaluation: cumulative paper P&L in order of the match start (all / A / B), plus the decided signals.
     const pnlOf = r => { const p = N(r.pm_price); return r.result === 'win' ? SH * (1 - p) : r.result === 'loss' ? -SH * p : SH * (0.5 - p); };
     const done = rows.filter(r => r.result).sort((a, b) => a.start_time - b.start_time);
-    let all = 0, a = 0, b = 0;
+    let all = 0;
+    const cum = Object.fromEntries(lines.map(l => [l.key, 0]));
     const timeline = done.map(r => {
       const x = pnlOf(r); all += x;
-      if (r.strategy === 'A' || r.strategy === 'A+B') a += x;
-      if (r.strategy === 'B' || r.strategy === 'A+B') b += x;
-      return { t: isoOrNull(r.start_time), all: +all.toFixed(2), a: +a.toFixed(2), b: +b.toFixed(2) };
+      for (const k of strategyKeys(r.strategy)) if (k in cum) cum[k] += x;
+      return { t: isoOrNull(r.start_time), all: +all.toFixed(2), s: Object.fromEntries(Object.entries(cum).map(([k, v]) => [k, +v.toFixed(2)])) };
     });
     const decided = done.slice().reverse().map(r => ({ start: isoOrNull(r.start_time), match: r.match, pick: r.pick, strategy: r.strategy,
       tier: r.tier, pm_price: N(r.pm_price), result: r.result, pnl: +pnlOf(r).toFixed(2) }));
     const pending = rows.filter(r => !r.result && r.start_time < new Date()).length;
     const upcoming = rows.filter(r => !r.result && r.start_time >= new Date()).length;
-    return { shares: SH, stats, timeline, decided, pending, upcoming };
+    return { shares: SH, lines, stats, timeline, decided, pending, upcoming };
   },
 
   'GET /api/signals': async (req, url) => {
