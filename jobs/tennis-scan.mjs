@@ -9,7 +9,7 @@
 import { sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
 import { rankIndex } from '../lib/names.mjs';
-import { TENNIS_STRATEGIES, modelPriceOk } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, modelPriceOk, isMainTour } from '../lib/tennis-strategies.mjs';
 
 export const CONFIG = {
   minLeadMin: 30,          // never decide later than this before the start
@@ -71,7 +71,7 @@ export async function run({ live = false, log = console.log } = {}) {
   const haveRanks = all.length > 0;
 
   const events = await fetchEvents();
-  const stats = { matches: 0, buys: 0, by: Object.fromEntries(TENNIS_STRATEGIES.map(x => [x.key, 0])), noRank: 0, books: 0, bDropped: 0 };
+  const stats = { matches: 0, buys: 0, by: Object.fromEntries(TENNIS_STRATEGIES.map(x => [x.key, 0])), noRank: 0, books: 0, bDropped: 0, tour: 0 };
   for (const e of events) {
     const tier = tierOf(e.slug);
     if (!tier) continue;                                       // UTR and others
@@ -81,6 +81,7 @@ export async function run({ live = false, log = console.log } = {}) {
     if (players.length !== 2 || tokens.length !== 2 || players.some(p => p.includes('/'))) continue;
     const start = Date.parse(String(m.gameStartTime || e.startTime || '').replace(' ', 'T').replace(/\+00$/, 'Z'));
     if (!start || start - now < C.minLeadMin * 60_000 || start - now > C.horizonH * 3_600_000) continue;
+    if (isMainTour(tier, e.title)) { stats.tour++; continue; }   // ATP/WTA main tour is out (user 2026-12-05)
     stats.matches++;
 
     // Prices from Gamma (outcome A); side B mirrors it.
@@ -180,6 +181,7 @@ export async function run({ live = false, log = console.log } = {}) {
         edge = CASE WHEN ps_signals.decision = 'BUY' THEN COALESCE(ps_signals.edge, round(${pickModel} - ps_signals.pm_price, 3)) ELSE EXCLUDED.edge END`;
   }
   return `Test: ${stats.matches} Spiele geprüft, ${stats.buys} Kaufsignale (${Object.entries(stats.by).map(([k, n]) => `${k} ${n}`).join(', ')})` +
+    (stats.tour ? `, ${stats.tour} ATP/WTA-Tour übersprungen` : '') +
     (stats.bDropped ? `, B/F ${stats.bDropped}× zugunsten des Favoriten verworfen` : '') +
     (stats.noRank ? `, ${stats.noRank} ohne Rangliste` : '') + (haveRanks ? '' : ', Ranglisten fehlen (nur Strategie A)');
 }

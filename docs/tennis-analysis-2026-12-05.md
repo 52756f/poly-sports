@@ -82,3 +82,12 @@ Definiert in `lib/tennis-strategies.mjs`. Ein Signal kann mehrere Strategien tra
 - Gebühren sind im Backtest nicht eingerechnet. Echte Taker-Gebühr bei einem Test-Kauf: ≈ 3 % des Einsatzes.
 - Rangliste: Jede Woche neu hochladen. Ehrliche Tests immer nur mit Spielen nach dem Datum der Liste (`tennis-backtest.mjs 0.01 <tag nach Listendatum>`).
 - Belag ist in den Polymarket-Daten nicht enthalten (SofaSport hätte `groundType`).
+
+## Nachtrag: Ebenen ATP/WTA-Tour, WTA 125, Challenger, ITF (2026-12-05 abends)
+`tools/tennis-tiers.mjs`: Preis vor Spielbeginn, 1 ct Aufschlag. Challenger und WTA 125 tragen auf Polymarket `atp-` / `wta-` Slugs → erkannt am Turniernamen (Tour = US Open, Masters, Basel, Wien, Hongkong …; Städtenamen = Challenger / WTA 125).
+- **ATP/WTA-Tour** (~1.500 Spiele, ~5 % des Angebots): nichts Verlässliches; WTA-Favorit 0,50–0,60 −17 % (z −2,0).
+- **WTA 125** (~600): zu wenig Daten.
+- **Challenger** (~2.000): Favorit 0,50–0,80 −3,6 bis −5,1 % (z bis −1,9); Außenseiter 0,20–0,40 +4 bis +5 % (z ≈ 1, schwach).
+- **ITF** (~11.000): Favorit 0,50–0,60 +5,4 % (z 2,9 ★), 0,70–0,80 +2,7 % (z 2,1 ★); Außenseiter fast überall ☠.
+- **Vorschlag** (ATP/WTA-Tour raus, ITF-Fokus, D auf 0,50–0,60, neue G = Challenger-Außenseiter 0,20–0,40, Z auf Challenger-Favoriten) — **User: „vorläufig lassen wir alles laufen“**. Nach 1–2 Wochen Papierdaten neu prüfen. Gleiches gilt für Fußball (Männer raus → nur Frauen, offen).
+- **Kurz danach, User: „ATP/WTA gleich raus“** → tennis-scan überspringt die ATP/WTA-Tour (`isMainTour` in `lib/tennis-strategies.mjs`); Challenger, WTA 125 und ITF laufen weiter, alle Strategien sonst unverändert. Z prüft damit Challenger-/WTA-125-Favoriten 0,50–0,80.
