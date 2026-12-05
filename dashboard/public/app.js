@@ -242,7 +242,7 @@ const REASONS = {
   upward_spike: 'Preissprung nach oben unbestätigt', falling_knife: 'Kurs fällt', leader_unstable: 'Abstand zum Zweiten zu klein',
   challenger_rising: 'andere Stufe steigt', challenger_rel_rising: 'andere Stufe steigt stark', next_bracket_high: 'höhere Nachbarstufe zu teuer',
   next_bracket_low: 'tiefere Nachbarstufe zu teuer', dist_drift: 'Marktmitte wandert weg', flow_drift: 'Geldfluss gegen die Stufe',
-  metar_unavailable: 'keine aktuelle METAR', metar_contradiction: 'gemessene Temperatur schon höher', metar_hard_block: 'Sperre: Messung noch nicht öffentlich',
+  metar_unavailable: 'keine aktuelle METAR', metar_fetch_stale: 'METAR-Abruf zuletzt fehlgeschlagen', metar_contradiction: 'gemessene Temperatur schon höher', metar_hard_block: 'Sperre: Messung noch nicht öffentlich',
   metar_publication_race: 'vor Meldung: Führer wackelt', risk_stopped: 'Tagesverlust erreicht', risk_max_open: 'max. offene Positionen',
   risk_daily_notional: 'Tageseinsatz erreicht', risk_balance_cap: 'Budget erschöpft', ladder_error: 'Markt nicht lesbar',
 };
