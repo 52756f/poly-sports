@@ -2,7 +2,7 @@
 // Run: node --test test/        (also part of /check)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TENNIS_STRATEGIES, isMainTour, tourOf, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES, DECIDE_WITHIN_H } from '../lib/tennis-strategies.mjs';
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { normTeam, teamsMatch } from '../lib/teams.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
@@ -10,7 +10,7 @@ import { categoryFromText } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
-const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, ...c });
+const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, ...c });
 
 test('tennis: main tour is detected, Challenger / WTA 125 / ITF are not', () => {
   for (const t of ['US Open: Sinner vs Alcaraz', 'Rolex Paris Masters: A vs B', 'Swiss Indoors Basel: A vs B',
@@ -62,6 +62,18 @@ test('tennis: model strategy B avoids ITF death zones, F has no zones', () => {
   assert.equal(modelPriceOk(S.F, 'itf', 0.25), true);
   assert.deepEqual(strategyKeys('A+C+D'), ['A', 'C', 'D']);
   assert.deepEqual(strategyKeys(null), []);
+});
+
+test('tennis: G only on M15/M25/W15 favourites 0.50–0.60 / 0.70–0.80; B retired; 8 h window', () => {
+  assert.equal(itfLevel('itf', 'M15 Monastir: A vs B'), 'M15');
+  assert.equal(itfLevel('itf', 'W100 Dubai: A vs B'), 'W100');
+  assert.equal(itfLevel('atp', 'Champaign: A vs B'), null);
+  for (const [level, ask, want] of [['M15', 0.50, true], ['M25', 0.60, true], ['W15', 0.75, true], ['M15', 0.80, true],
+    ['M15', 0.65, false], ['M15', 0.49, false], ['M25', 0.81, false], ['W35', 0.55, false], ['W50', 0.75, false], [null, 0.55, false]])
+    assert.equal(ok('G', { tier: level ? 'itf' : 'atp', level, ask }), want, `${level} ${ask}`);
+  assert.equal(S.B.retired, true);
+  assert.equal(TENNIS_STRATEGIES.filter(x => !x.retired).some(x => x.key === 'B'), false);
+  assert.equal(DECIDE_WITHIN_H, 8);
 });
 
 test('names: nameKey ignores order, accents, hyphens and case', () => {

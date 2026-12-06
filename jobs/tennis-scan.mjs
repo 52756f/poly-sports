@@ -1,22 +1,23 @@
 // tennis-scan — finds upcoming tennis singles on Polymarket and decides BUY/SKIP per match → ps_signals.
 // Strategy A (favourite): market favourite priced 0.60–0.85 (favourite-longshot bias seen in Nov 2026 data).
 // More paper strategies (C ITF ratio band, D favourite outside dead zones, E favourite + rank gap): lib/tennis-strategies.mjs.
-// Strategy B (ranking model): P(a) = rank_b^0.35 / (rank_a^0.35 + rank_b^0.35) from the uploaded ATP/WTA lists;
-//   buy the side whose model probability beats its ask by ≥ 0.04.
+// Strategy G (2026-12-06): ITF M15/M25/W15 favourite 0.50–0.60 / 0.70–0.80. B (ranking model on the underdog) retired.
+// No underdog buys at all (user 2026-12-06: "Außenseiter ist Lotterie"); model strategy F only on the favourite.
+// Decisions only within 8 h before the start (DECIDE_WITHIN_H); earlier the match is listed as waiting.
 // Hard rules: pre-game only (≥ 30 min before start), singles only (no doubles, no UTR), spread ≤ 0.04,
 // ≥ 5 shares at the best ask, one decision per match. Only Claude-written code talks to Polymarket.
 // DRY only for now: no orders are placed even if the job is switched to live (ordering comes later).
 import { sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
 import { rankIndex, nameKey } from '../lib/names.mjs';
-import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS, DECIDE_WITHIN_H } from '../lib/tennis-strategies.mjs';
 
 export const CONFIG = {
   minLeadMin: 30,          // never decide later than this before the start
   horizonH: 36,            // look this far ahead
   // Favourite strategies A, C, D, E and their price bands: lib/tennis-strategies.mjs
-  bMinEdge: 0.04,          // strategy B minimum edge
-  bMin: 0.25, bMax: 0.85,  // strategy B price band
+  bMinEdge: 0.04,          // model strategies (F): minimum edge
+  bMin: 0.25, bMax: 0.85,  // model strategies (F): price band
   maxSpread: 0.04,
   minDepth: 5,             // shares at the best ask (Polymarket minimum order)
   exponent: 0.35,
@@ -74,7 +75,8 @@ export async function run({ live = false, log = console.log } = {}) {
   const manualOf = new Map(manual.map(m => [`${m.tour}:${m.name_key}`, m]));
 
   const events = await fetchEvents();
-  const stats = { matches: 0, buys: 0, by: Object.fromEntries(TENNIS_STRATEGIES.map(x => [x.key, 0])), noRank: 0, books: 0, bDropped: 0, tour: 0 };
+  const active = TENNIS_STRATEGIES.filter(x => !x.retired);
+  const stats = { matches: 0, buys: 0, by: Object.fromEntries(active.map(x => [x.key, 0])), noRank: 0, books: 0, waiting: 0, tour: 0 };
   for (const e of events) {
     const tier = tierOf(e.slug);
     if (!tier) continue;                                       // UTR and others
@@ -111,33 +113,25 @@ export async function run({ live = false, log = console.log } = {}) {
       model = [b / (a + b), a / (a + b)];
     } else if (haveRanks) stats.noRank++;
 
-    // Candidates. Favourite strategies (A, C, D, E, Z) are checked on the favourite's ask; model strategies (B, F)
-    // pick the side whose ranking-model probability beats its ask by ≥ bMinEdge (own exponent, tiers, price zones).
+    // Candidates, favourite side only. Favourite strategies (A, C, D, E, G, Z) check the favourite's ask; the model
+    // strategy F needs the ranking-model probability of the favourite to beat its ask by ≥ bMinEdge.
     const fs = sides[fav], dog = sides[1 - fav];
-    const ctx = ask => ({ tier, ask, favRank: fs.rank, dogRank: dog.rank });
-    const favOk = ask => ask === null ? [] : TENNIS_STRATEGIES.filter(x => x.ok && x.ok(ctx(ask))).map(x => x.key);
+    const level = itfLevel(tier, e.title);
+    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank });
+    const favOk = ask => ask === null ? [] : active.filter(x => x.ok && x.ok(ctx(ask))).map(x => x.key);
     const probs = exp => { if (!sides[0].rank || !sides[1].rank) return null;
       const [a, b] = [sides[0].rank ** exp, sides[1].rank ** exp]; return [b / (a + b), a / (a + b)]; };
-    const modelStrats = TENNIS_STRATEGIES.filter(x => x.model && (!x.model.tiers || x.model.tiers.includes(tier)));
-    const mOkAt = (st, i, ask) => { const P = probs(st.model.exponent);
-      return !!P && ask !== null && P[i] - ask >= C.bMinEdge && ask >= C.bMin && ask <= C.bMax && modelPriceOk(st, tier, ask); };
-    const mCand = {};                                         // key → side index
-    for (const st of modelStrats) {
-      const P = probs(st.model.exponent); if (!P) continue;
-      const edges = sides.map((s, i) => (s.ask === null ? -1 : P[i] - s.ask)), best = edges[0] >= edges[1] ? 0 : 1;
-      if (mOkAt(st, best, sides[best].ask)) mCand[st.key] = best;
-    }
-    let favKeys = favOk(fs.ask);
-    const dogModel = Object.keys(mCand).filter(k => mCand[k] !== fav), favModel = Object.keys(mCand).filter(k => mCand[k] === fav);
-    // A model strategy on the underdog keeps its old priority (user 2026-12-05: B must not be crowded out):
-    // with A on the favourite → favourite strategies buy, the underdog ones are dropped (before: SKIP);
-    // without A → the underdog is bought for the model strategies, the favourite strategies skip this match.
-    let bDropped = false;
-    if (dogModel.length) { if (favKeys.includes('A')) bDropped = true; else favKeys = []; }
-    const pick = favKeys.length ? fav : dogModel.length ? 1 - fav : favModel.length ? fav : fav;
-    const keys = favKeys.length ? [...favKeys, ...favModel] : dogModel.length ? dogModel : favModel;
+    const modelStrats = active.filter(x => x.model && (!x.model.tiers || x.model.tiers.includes(tier)));
+    const mOkAt = (st, ask) => { const P = probs(st.model.exponent);
+      return !!P && ask !== null && P[fav] - ask >= C.bMinEdge && ask >= C.bMin && ask <= C.bMax && modelPriceOk(st, tier, ask); };
+    const pick = fav;
+    const waiting = start - now > DECIDE_WITHIN_H * 3_600_000;
+    const keys = waiting ? [] : [...favOk(fs.ask), ...modelStrats.filter(st => mOkAt(st, fs.ask)).map(st => st.key)];
     let decision = 'SKIP', strategy = null, reason;
-    if (!keys.length) {
+    if (waiting) {
+      stats.waiting++;
+      reason = `wartet: Entscheidung erst ab ${DECIDE_WITHIN_H} h vor Start`;
+    } else if (!keys.length) {
       reason = fs.ask === null ? 'kein Preis' : `Favorit ${fs.ask.toFixed(2)}: keine Strategie passt`;
       if (!model && haveRanks) reason += ' · Rangliste fehlt';
     } else {
@@ -146,8 +140,8 @@ export async function run({ live = false, log = console.log } = {}) {
       sides[pick].ask = bk.ask; sides[pick].bid = bk.bid; sides[pick].depth = bk.depth;
       const spread = bk.ask !== null && bk.bid !== null ? bk.ask - bk.bid : null;
       // Re-check every strategy with the real best ask.
-      const okModel = modelStrats.filter(st => keys.includes(st.key) && mOkAt(st, pick, bk.ask)).map(st => st.key);
-      const okKeys = TENNIS_STRATEGIES.map(x => x.key).filter(k => (pick === fav && favOk(bk.ask).includes(k)) || okModel.includes(k));
+      const okModel = modelStrats.filter(st => mOkAt(st, bk.ask)).map(st => st.key);
+      const okKeys = active.map(x => x.key).filter(k => favOk(bk.ask).includes(k) || okModel.includes(k));
       if (bk.ask === null) reason = 'keine Verkaufsangebote';
       else if (spread === null || spread > C.maxSpread + 1e-9) reason = `Spread ${spread === null ? '—' : spread.toFixed(3)} zu groß`;
       else if (bk.depth < C.minDepth) reason = `nur ${bk.depth} Shares zum Bestpreis`;
@@ -155,8 +149,7 @@ export async function run({ live = false, log = console.log } = {}) {
       else {
         decision = 'BUY';
         strategy = okKeys.join('+');
-        reason = okKeys.map(k => TENNIS_STRATEGIES.find(x => x.key === k).label).join(' · ') + (bDropped ? ` · ${dogModel.join('/')} wollte den Außenseiter (verworfen)` : '');
-        if (bDropped) stats.bDropped++;
+        reason = okKeys.map(k => TENNIS_STRATEGIES.find(x => x.key === k).label).join(' · ');
       }
     }
 
@@ -191,6 +184,6 @@ export async function run({ live = false, log = console.log } = {}) {
   }
   return `Test: ${stats.matches} Spiele geprüft, ${stats.buys} Kaufsignale (${Object.entries(stats.by).map(([k, n]) => `${k} ${n}`).join(', ')})` +
     (stats.tour ? `, ${stats.tour} ATP/WTA-Tour übersprungen` : '') +
-    (stats.bDropped ? `, B/F ${stats.bDropped}× zugunsten des Favoriten verworfen` : '') +
+    (stats.waiting ? `, ${stats.waiting} warten (> ${DECIDE_WITHIN_H} h bis Start)` : '') +
     (stats.noRank ? `, ${stats.noRank} ohne Rangliste` : '') + (haveRanks ? '' : ', Ranglisten fehlen (nur Strategie A)');
 }

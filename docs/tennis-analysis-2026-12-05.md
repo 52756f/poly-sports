@@ -100,3 +100,22 @@ Definiert in `lib/tennis-strategies.mjs`. Ein Signal kann mehrere Strategien tra
 - **Recherche (gemini-research):** keine ITF-Rangliste als Download oder API. WTN und UTR gibt es nur für Partner, Scraping ist laut AGB verboten. Die WTT-Rangliste endet angeblich 2026 (unbestätigt).
 - **User:** Ränge werden von Hand auf der Dashboard-Seite „Ranglisten“ eingetragen, je Eintrag 60 Tage gültig. Danach zeigt sich in den Papierdaten, ob B, E und F damit besser werden.
 
+
+## Nachtrag 06.12.2026: Problemzonen der Papier-Käufe → B raus, G rein, Kauf erst ≤ 8 h vor Start
+
+117 abgerechnete Papier-Käufe, zusammen −11,80 $ (5 Anteile je Kauf), keine Gruppe mit |z| ≥ 2. Abgleich mit ~11 000 geschlossenen Spielen ab November (Favorit-Treffer gegen Preis + 1 ct):
+
+| Zone | Papier | Verlauf | Einschätzung |
+|---|---|---|---|
+| Außenseiter (fast nur B) | 20 Käufe, 35 % bei Ø 45 ¢, −7,20 $ (B gesamt −10 $) | Außenseiter überteuert | echt → **B beendet**, keine Außenseiter mehr |
+| Favorit 0,60–0,70 | 0,65–0,70: 52,9 % bei 68 ¢, −12,55 $ | auf keiner Stufe ein Vorteil, W50 z −3,0 | echt |
+| Favorit ≥ 0,85 | 9 Käufe, −11 $ | Challenger/M15 ±0, W35 z −2,0 | nur Risiko |
+| Challenger / WTA 125 | −7,40 $ (34) / −6,50 $ (11) | kein Vorteil | eher echt |
+| M15 | 28 Käufe, −12,45 $ | eine der besten Stufen (0,50–0,60 z +2,1) | Pech |
+| Kauf > 8 h vor Start | 37 Käufe, −19,30 $ (2–8 h: +10,40 $ bei 64) | nicht prüfbar (Verlauf kennt nur den Preis vor Start) | beobachten |
+
+Umgesetzt (User: „B rauswerfen und mit G ersetzen, Außenseiter ist Lotterie“; „Alle erst ≤ 8 h vorher“):
+- **G:** ITF M15/M25/W15, Favorit 0,50–0,60 oder 0,70–0,80 (Verlauf: M25 z +2,5 / +2,2, M15 +2,1 / +1,0, W15 +1,4 / +0,5).
+- **Keine Außenseiter-Käufe** mehr, auch F nur noch auf den Favoriten.
+- **Alle Strategien entscheiden erst ab 8 h vor Spielbeginn.** Bereits eingefrorene Käufe bleiben unverändert.
+- Vorbehalt: kleine Vorteile, viele gleichzeitig geprüfte Bereiche → nur Papier, nach 2–3 Wochen neu bewerten.
