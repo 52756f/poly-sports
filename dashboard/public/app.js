@@ -349,7 +349,7 @@ const pages = {
       columns: [
         { key: 'name', label: 'Spieler', render: r => `${playerLink(r.name, r.player_key)}${r.has_info ? ' <i data-lucide="file-text" class="w-3.5 h-3.5 inline text-accent" title="Steckbrief vorhanden"></i>' : ''}` },
         { key: 'gender', label: '', render: r => r.gender === 'w' ? 'Damen' : r.gender === 'm' ? 'Herren' : '' },
-        { key: 'matches', label: 'Bilanz', align: 'right', render: r => r.matches ? `${r.wins}–${r.losses}${r.voids ? ` <span class="text-muted">(${r.voids} A)</span>` : ''}` : '<span class="text-muted">keine Spiele</span>', sortValue: r => r.matches },
+        { key: 'matches', label: 'Bilanz', align: 'right', render: r => r.matches || r.voids ? `${r.wins}–${r.losses}${r.voids ? ` <span class="text-muted">(${r.voids} abgesagt)</span>` : ''}` : '<span class="text-muted">keine Spiele</span>', sortValue: r => r.matches },
         { key: 'rate', label: 'Quote', align: 'right', render: r => r.matches ? fmt.pct(r.wins / r.matches) : '—', sortValue: r => r.matches ? r.wins / r.matches : -1 },
         { key: 'vs', label: 'vs. Markt', align: 'right', render: r => vsMarket(r.wins, r.exp_wins, r.priced, r.matches), sortValue: r => r.priced ? r.wins - r.exp_wins : -99 },
         { key: 'form', label: 'Form (neueste links)', sortable: false, render: r => formChips(r.form) },
@@ -843,7 +843,7 @@ function tennisMatchCell(r) {
   const t = String(r.match).split(':')[0];
   return `<span class="text-muted">${esc(t)}:</span> ${playerLink(r.player_a)} <span class="text-muted">vs</span> ${playerLink(r.player_b)}`;
 }
-const formChips = f => f ? `<span class="inline-flex gap-0.5 font-mono text-xs">${[...f].map(c => `<span class="w-5 h-5 inline-flex items-center justify-center rounded ${c === 'S' ? 'bg-pos-soft text-pos' : c === 'N' ? 'bg-neg-soft text-neg' : 'bg-elevated text-muted'}" title="${c === 'S' ? 'Sieg' : c === 'N' ? 'Niederlage' : 'abgesagt / Walkover'}">${c}</span>`).join('')}</span>` : '—';
+const formChips = f => f ? `<span class="inline-flex gap-0.5 font-mono text-xs">${[...f].map(c => `<span class="w-5 h-5 inline-flex items-center justify-center rounded ${c === 'S' ? 'bg-pos-soft text-pos' : c === 'N' ? 'bg-neg-soft text-neg' : c === 'R' ? 'bg-warn-soft text-warn' : c === 'W' ? 'bg-accent-soft text-accent' : 'bg-elevated text-muted'}" title="${({ S: 'Sieg', N: 'Niederlage', R: 'trat nicht an (gab w.o.)', W: 'kampflos weiter (Gegner gab w.o.)', A: 'abgesagt (Grund unbekannt)' })[c] ?? c}">${c}</span>`).join('')}</span>` : '—';
 // Wins against the market: actual wins minus Σ pre-game price (what the market expected).
 function vsMarket(wins, exp, priced, matches) {
   if (!priced || !isNum(exp)) return '—';
@@ -875,7 +875,7 @@ function renderPlayer(d) {
     i.country, i.born ? `Jg. ${i.born}` : null].filter(Boolean).join(' · ');
   const mini = (label, value, sub, cls = 'text-ink') => `<div class="card p-4"><div class="text-xs text-muted">${label}</div><div class="mt-1 text-xl font-bold num ${cls}">${value}</div><div class="text-xs text-muted mt-1">${sub}</div></div>`;
   const kpis = p ? `<div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
-    ${mini('Bilanz', `${p.wins}–${p.losses}`, `${fmt.pct(p.matches ? p.wins / p.matches : null)} Siege${p.voids ? ` · ${p.voids} abgesagt` : ''}`)}
+    ${mini('Bilanz', `${p.wins}–${p.losses}`, `${fmt.pct(p.matches ? p.wins / p.matches : null)} Siege${p.voids ? ` · ${p.voids} abgesagt` : ''}${p.withdrawals ? ` · ${p.withdrawals}× w.o. gegeben` : ''}`)}
     ${mini('vs. Markt', vsMarket(p.wins, p.exp_wins, p.priced, p.matches), 'Siege minus Erwartung (Preis)')}
     ${mini('Serie', p.streak > 0 ? `${p.streak} S` : p.streak < 0 ? `${-p.streak} N` : '—', `letztes Spiel ${fmt.day(p.last_match)}`, p.streak > 0 ? 'text-pos' : p.streak < 0 ? 'text-neg' : 'text-ink')}
     <div class="card p-4 min-w-0"><div class="text-xs text-muted">Form (letzte 10, neueste links)</div><div class="mt-2 [&>span]:flex-wrap">${formChips(p.form)}</div></div>
@@ -911,7 +911,7 @@ function renderPlayer(d) {
       <td class="td">${m.surface ? esc(m.surface) : m.tournament ? surfaceSelect(m.tournament, null) : '—'}</td>
       <td class="td text-right num">${m.rank ? `#${m.rank}` : '—'}</td>
       <td class="td">${playerLink(m.opponent, m.opp_key)}${m.opp_rank ? ` <span class="text-muted">#${m.opp_rank}</span>` : ''}</td>
-      <td class="td">${res(m.result)}</td><td class="td text-right num">${fmt.price(m.price)}</td>
+      <td class="td">${m.result === 'void' ? woSelect(m) : res(m.result)}</td><td class="td text-right num">${fmt.price(m.price)}</td>
       <td class="td"><input class="input py-1 w-full min-w-64" data-note="${esc(m.slug)}" value="${esc(m.note ?? '')}" maxlength="300" placeholder="${m.result === 'void' ? 'Grund recherchieren …' : ''}"></td></tr>`).join('')}</tbody></table></div></div>` : '';
   $('#player-body').html = kpis + up + `<div class="grid grid-cols-1 gap-3">${splitTable('Siegquote nach Belag', d.by_surface)}${splitTable('nach Turnierstufe', d.by_level)}</div>` + brief + games;
   icons();
@@ -939,6 +939,9 @@ async function savePlayerRank(tour) {
     openPlayer(playerOpen.key, playerOpen.name);
   } catch (e) { playerMsg(`Fehler: ${e.message}`, 'text-neg'); }
 }
+// Cancelled match: pick who withdrew (Polymarket settles every walkover 50/50 and does not say).
+const woSelect = m => `<select class="input py-1" data-wo="${esc(m.slug)}" aria-label="Walkover"><option value=""${!m.wo ? ' selected' : ''}>abgesagt – wer, unbekannt</option>
+  <option value="self"${m.wo === 'gave' ? ' selected' : ''}>Spieler trat nicht an (gab w.o.)</option><option value="opp"${m.wo === 'got' ? ' selected' : ''}>Gegner trat nicht an (kampflos weiter)</option></select>`;
 const extraRow = (k = '', v = '') => `<div class="flex gap-2" data-extra-row><input class="input w-1/3" data-extra-k value="${esc(k)}" placeholder="Feld, z. B. Trainer" maxlength="40"><input class="input flex-1" data-extra-v value="${esc(v)}" placeholder="Wert" maxlength="300"><button class="btn" data-extra-del title="Feld entfernen"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`;
 function playerMsg(text, cls) { const m = $('#player-msg'); if (m) { m.className = `text-sm ${cls}`; m.textContent = text; } }
 async function savePlayerInfo() {
@@ -974,6 +977,12 @@ document.addEventListener('click', e => {
   if (del) return del.closest('[data-extra-row]').remove();
 });
 document.addEventListener('change', async e => {
+  const wo = e.target.closest?.('[data-wo]');
+  if (wo && playerOpen) {
+    try { await api('api/player/walkover', { method: 'POST', body: JSON.stringify({ key: playerOpen.key, slug: wo.dataset.wo, who: wo.value }) }); openPlayer(playerOpen.key, playerOpen.name); }
+    catch (err) { alert(`Walkover nicht gespeichert: ${err.message}`); }
+    return;
+  }
   const sel = e.target.closest?.('[data-surface]');
   if (!sel) return;
   try {

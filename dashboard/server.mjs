@@ -603,9 +603,11 @@ const api = {
     const [p] = await db`SELECT * FROM ps_tennis_players WHERE player_key = ${key}`;
     const [info] = await db`SELECT * FROM ps_tennis_player_info WHERE player_key = ${key}`;
     const matches = await db`SELECT m.slug, m.start_time, m.level, m.tournament, coalesce(s.surface, m.surface) AS surface,
-        m.opponent, m.opp_key, m.result, m.price, m.rank, m.opp_rank, n.note, o.form AS opp_form
+        m.opponent, m.opp_key, m.result, m.price, m.rank, m.opp_rank, n.note, o.form AS opp_form,
+        CASE WHEN m.result <> 'void' OR w.slug IS NULL THEN NULL WHEN w.withdrew_key = m.player_key THEN 'gave' ELSE 'got' END AS wo
       FROM ps_tennis_player_matches m
       LEFT JOIN ps_tennis_surfaces s ON s.tournament = m.tournament
+      LEFT JOIN ps_tennis_walkovers w ON w.slug = m.slug
       LEFT JOIN ps_tennis_match_notes n ON n.player_key = m.player_key AND n.slug = m.slug
       LEFT JOIN ps_tennis_players o ON o.player_key = m.opp_key
       WHERE m.player_key = ${key} ORDER BY m.start_time DESC NULLS LAST, m.slug`;
@@ -629,6 +631,7 @@ const api = {
       }
       return Object.values(g).sort((a, b) => b.n - a.n);
     };
+    if (p) p.withdrawals = matches.filter(m => m.wo === 'gave').length;     // live (the job recounts every 3 h)
     return {
       key, name, by_surface: split(m => m.surface), by_level: split(m => m.level),
       stats: p ? { ...p, exp_wins: N(p.exp_wins), first_match: isoOrNull(p.first_match), last_match: isoOrNull(p.last_match), updated_at: isoOrNull(p.updated_at) } : null,
@@ -692,6 +695,19 @@ const api = {
     if (!m) return { ok: false };
     await db`UPDATE ps_tennis_players SET rank = ${m.rank > 0 ? m.rank : null}, rank_source = ${m.rank > 0 ? `manuell, ${({ itf: 'ITF-Rangliste', atp_wta: 'ATP/WTA', junior: 'Junioren' })[m.scale] ?? m.scale}` : 'manuell: kein Ranking'}
       WHERE player_key = ${key} AND coalesce(rank_source, '') NOT LIKE '%Liste'`;
+    return { ok: true };
+  },
+
+  // Cancelled match: who withdrew (user research). who = self | opp | '' (unknown → delete).
+  'POST /api/player/walkover': async req => {
+    const b = await readBody(req, 1000);
+    const key = String(b.key ?? ''), slug = String(b.slug ?? ''), who = String(b.who ?? '');
+    const [m] = await db`SELECT opp_key FROM ps_tennis_player_matches WHERE player_key = ${key} AND slug = ${slug} AND result = 'void'`;
+    if (!m || !['self', 'opp', ''].includes(who)) return { status: 400, body: { ok: false, message: 'Spiel unbekannt oder nicht abgesagt' } };
+    if (!who) await db`DELETE FROM ps_tennis_walkovers WHERE slug = ${slug}`;
+    else await db`INSERT INTO ps_tennis_walkovers (slug, withdrew_key, updated_by) VALUES (${slug}, ${who === 'self' ? key : m.opp_key}, ${req.clientIp ?? null})
+      ON CONFLICT (slug) DO UPDATE SET withdrew_key = EXCLUDED.withdrew_key, updated_at = now(), updated_by = EXCLUDED.updated_by`;
+    log('INFO', `walkover ${slug}: ${who || 'unknown'} (${key}) from ${req.clientIp}`);
     return { ok: true };
   },
 

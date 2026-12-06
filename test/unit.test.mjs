@@ -186,3 +186,16 @@ test('players: old "ITF … Men" titles map to the same tournament and level', a
   assert.equal(levelOf('itf', 'ITF W15 Tianjin 3 Women: A vs B'), 'W15');
   assert.equal(tournamentOf('Champaign: A vs B'), 'Champaign');
 });
+
+test('players: walkover direction from the user marks both sides and the form', async () => {
+  const { applyWalkovers, summarizePlayers } = await import('../lib/tennis-players.mjs');
+  const rows = [
+    { player_key: 'a', player: 'A', slug: 'x', result: 'void', start_time: new Date('2026-11-02'), tier: 'itf', level: 'M15' },
+    { player_key: 'b', player: 'B', slug: 'x', result: 'void', start_time: new Date('2026-11-02'), tier: 'itf', level: 'M15' },
+    { player_key: 'a', player: 'A', slug: 'y', result: 'win', price: 0.5, start_time: new Date('2026-11-01'), tier: 'itf', level: 'M15' },
+  ];
+  applyWalkovers(rows, new Map([['x', 'a']]));
+  assert.deepEqual(rows.map(r => r.wo), ['gave', 'got', null]);
+  const [a] = summarizePlayers(rows.filter(r => r.player_key === 'a'));
+  assert.equal(a.form, 'RS'); assert.equal(a.withdrawals, 1); assert.equal(a.voids, 1); assert.equal(a.matches, 1);
+});
