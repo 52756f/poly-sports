@@ -198,7 +198,7 @@ const WOMEN = /Frauen|^(WWCQUEFA|WEUQ|WEUC|UWEC|UWCL|WSL2?|NWSL|FIFAW|U20WWC|ASE
 async function signalRows(tail) {
   const rows = await db`SELECT * FROM ps_signals ${tail}`;
   return rows.map(r => ({
-    sport: r.sport, league: r.tier, tier: r.tier, start: isoOrNull(r.start_time), match: r.match,
+    sport: r.sport, league: r.tier, tier: r.tier, start: isoOrNull(r.start_time), match: r.match, player_a: r.player_a, player_b: r.player_b,
     favourite: r.favourite, pick: r.pick, rank_pick: r.pick === r.player_a ? r.rank_a : r.rank_b,
     rank_other: r.pick === r.player_a ? r.rank_b : r.rank_a,
     model_prob: N(r.model_prob), pm_price: N(r.pm_price), edge: N(r.edge), spread: N(r.spread), depth: N(r.depth),
@@ -569,6 +569,140 @@ const api = {
     if (!Number.isInteger(id)) return { status: 400, body: { ok: false, message: 'id fehlt' } };
     await db`DELETE FROM ps_tennis_manual_ranks WHERE id = ${id}`;
     log('INFO', `manual rank #${id} deleted from ${req.clientIp}`);
+    return { ok: true };
+  },
+
+  // Tennis player profiles (user 2026-12-06): stats from ps_tennis_players / ps_tennis_player_matches (job tennis-players),
+  // plus the hand-kept "Steckbrief" (ps_tennis_player_info) and match notes (ps_tennis_match_notes) typed in here.
+  'GET /api/players': async (req, url) => {
+    const q = String(url.searchParams.get('q') || '').trim().slice(0, 60);
+    const cols = db`p.player_key, p.name, p.gender, p.matches, p.wins, p.losses, p.voids, p.exp_wins, p.priced, p.form, p.streak,
+      p.last_match, p.levels, p.rank, p.rank_source, (i.player_key IS NOT NULL) AS has_info`;
+    let rows;
+    if (q) {
+      const like = `%${q.replace(/[%_\\]/g, m => '\\' + m)}%`;
+      rows = await db`SELECT ${cols} FROM ps_tennis_players p LEFT JOIN ps_tennis_player_info i USING (player_key)
+        WHERE p.name ILIKE ${like} OR p.player_key LIKE ${`%${nameKey(q)}%`} ORDER BY p.last_match DESC NULLS LAST LIMIT 100`;
+    } else {
+      // Default: the players of upcoming tennis matches in our scans (what one wants to look up before a decision).
+      const sigs = await db`SELECT player_a, player_b FROM ps_signals WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours'`;
+      const keys = [...new Set(sigs.flatMap(s => [nameKey(s.player_a), nameKey(s.player_b)]))];
+      rows = keys.length ? await db`SELECT ${cols} FROM ps_tennis_players p LEFT JOIN ps_tennis_player_info i USING (player_key)
+        WHERE p.player_key IN ${db(keys)} ORDER BY p.name` : [];
+      const known = new Set(rows.map(r => r.player_key));
+      const names = new Map(sigs.flatMap(s => [[nameKey(s.player_a), s.player_a], [nameKey(s.player_b), s.player_b]]));
+      for (const k of keys) if (!known.has(k)) rows.push({ player_key: k, name: names.get(k), matches: 0, wins: 0, losses: 0, voids: 0 });
+    }
+    const [{ n, upd }] = await db`SELECT count(*)::int AS n, max(updated_at) AS upd FROM ps_tennis_players`;
+    return { q, total: n, updated_at: isoOrNull(upd), players: rows.map(r => ({ ...r, exp_wins: N(r.exp_wins), last_match: isoOrNull(r.last_match) })) };
+  },
+
+  'GET /api/player': async (req, url) => {
+    const key = url.searchParams.get('key') || nameKey(url.searchParams.get('name') || '');
+    if (!key) return { status: 400, body: { ok: false, message: 'Spieler fehlt' } };
+    const [p] = await db`SELECT * FROM ps_tennis_players WHERE player_key = ${key}`;
+    const [info] = await db`SELECT * FROM ps_tennis_player_info WHERE player_key = ${key}`;
+    const matches = await db`SELECT m.slug, m.start_time, m.level, m.tournament, coalesce(s.surface, m.surface) AS surface,
+        m.opponent, m.opp_key, m.result, m.price, m.rank, m.opp_rank, n.note, o.form AS opp_form
+      FROM ps_tennis_player_matches m
+      LEFT JOIN ps_tennis_surfaces s ON s.tournament = m.tournament
+      LEFT JOIN ps_tennis_match_notes n ON n.player_key = m.player_key AND n.slug = m.slug
+      LEFT JOIN ps_tennis_players o ON o.player_key = m.opp_key
+      WHERE m.player_key = ${key} ORDER BY m.start_time DESC NULLS LAST, m.slug`;
+    // Upcoming matches from our scans (not settled yet), so the profile also shows what is next.
+    const next = await db`SELECT event_slug AS slug, start_time, match, player_a, player_b, ask_a, ask_b, decision, strategy
+      FROM ps_signals WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours' ORDER BY start_time`;
+    const upcoming = next.filter(s => nameKey(s.player_a) === key || nameKey(s.player_b) === key).map(s => {
+      const a = nameKey(s.player_a) === key;
+      return { slug: s.slug, start: isoOrNull(s.start_time), tournament: String(s.match).split(':')[0], opponent: a ? s.player_b : s.player_a,
+        price: N(a ? s.ask_a : s.ask_b), decision: s.decision, strategy: s.strategy };
+    });
+    const name = p?.name ?? info?.name ?? url.searchParams.get('name') ?? key;
+    // Win rate per surface and per level, live (manual surfaces count at once); expected = Σ pre-game price.
+    const split = by => {
+      const g = {};
+      for (const m of matches) {
+        if (m.result === 'void') continue;
+        const k = by(m) ?? 'unbekannt', x = g[k] ??= { key: k, n: 0, w: 0, exp: 0, priced: 0 };
+        x.n++; if (m.result === 'win') x.w++;
+        if (m.price !== null) { x.exp += Number(m.price); x.priced++; }
+      }
+      return Object.values(g).sort((a, b) => b.n - a.n);
+    };
+    return {
+      key, name, by_surface: split(m => m.surface), by_level: split(m => m.level),
+      stats: p ? { ...p, exp_wins: N(p.exp_wins), first_match: isoOrNull(p.first_match), last_match: isoOrNull(p.last_match), updated_at: isoOrNull(p.updated_at) } : null,
+      info: info ? { ...info, updated_at: isoOrNull(info.updated_at) } : null,
+      matches: matches.map(m => ({ ...m, start_time: isoOrNull(m.start_time), price: N(m.price) })),
+      upcoming,
+    };
+  },
+
+  'POST /api/player/info': async req => {
+    const b = await readBody(req, 20_000);
+    const key = String(b.key ?? ''), name = String(b.name ?? '').trim().slice(0, 80);
+    if (!key || !name || key !== nameKey(name) && !(await db`SELECT 1 FROM ps_tennis_players WHERE player_key = ${key}`).length)
+      return { status: 400, body: { ok: false, message: 'Spieler unbekannt' } };
+    const txt = (v, n = 120) => { const s = String(v ?? '').trim().slice(0, n); return s || null; };
+    const born = b.born === '' || b.born === null || b.born === undefined ? null : Number(b.born);
+    if (born !== null && !(Number.isInteger(born) && born >= 1960 && born <= 2020))
+      return { status: 400, body: { ok: false, message: 'Jahrgang: vierstellige Jahreszahl (1960–2020)' } };
+    const extra = (Array.isArray(b.extra) ? b.extra : []).slice(0, 40)
+      .map(e => ({ k: String(e?.k ?? '').trim().slice(0, 40), v: String(e?.v ?? '').trim().slice(0, 300) })).filter(e => e.k || e.v);
+    const row = { player_key: key, name, country: txt(b.country, 60), born, hand: txt(b.hand, 20), backhand: txt(b.backhand, 20),
+      surface: txt(b.surface, 40), status: txt(b.status, 200), notes: txt(b.notes, 4000), extra: db.json(extra),
+      updated_at: new Date(), updated_by: req.clientIp ?? null };
+    await db`INSERT INTO ps_tennis_player_info ${db(row)} ON CONFLICT (player_key) DO UPDATE SET
+      name = EXCLUDED.name, country = EXCLUDED.country, born = EXCLUDED.born, hand = EXCLUDED.hand, backhand = EXCLUDED.backhand,
+      surface = EXCLUDED.surface, status = EXCLUDED.status, notes = EXCLUDED.notes, extra = EXCLUDED.extra,
+      updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`;
+    log('INFO', `player info ${name} saved from ${req.clientIp}`);
+    return { ok: true };
+  },
+
+  // Surfaces per tournament: SofaSport fills what it knows; the rest is typed in here (manual wins).
+  'GET /api/surfaces': async () => {
+    const rows = await db`SELECT m.tournament, count(DISTINCT m.slug)::int AS matches, max(m.start_time) AS last,
+        s.surface, s.source, s.updated_at
+      FROM ps_tennis_player_matches m LEFT JOIN ps_tennis_surfaces s USING (tournament)
+      WHERE m.tournament IS NOT NULL GROUP BY m.tournament, s.surface, s.source, s.updated_at`;
+    // Tournaments of upcoming scans first (what matters next), then by number of matches.
+    const next = new Set((await db`SELECT DISTINCT split_part(match, ':', 1) AS t FROM ps_signals
+      WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours'`).map(r => r.t.trim()));
+    for (const t of next) if (!rows.some(r => r.tournament === t)) rows.push({ tournament: t, matches: 0, last: null, surface: null });
+    return { surfaces: rows.map(r => ({ ...r, last: isoOrNull(r.last), updated_at: isoOrNull(r.updated_at), upcoming: next.has(r.tournament) })) };
+  },
+
+  'POST /api/surface': async req => {
+    const b = await readBody(req, 1000);
+    const t = String(b.tournament ?? '').trim().slice(0, 100), surface = b.surface;
+    if (!t) return { status: 400, body: { ok: false, message: 'Turnier fehlt' } };
+    if (!surface) { await db`DELETE FROM ps_tennis_surfaces WHERE tournament = ${t}`; return { ok: true }; }
+    if (!['Hart', 'Halle', 'Sand', 'Rasen'].includes(surface)) return { status: 400, body: { ok: false, message: 'Belag: Hart, Halle, Sand oder Rasen' } };
+    await db`INSERT INTO ps_tennis_surfaces (tournament, surface, source, updated_by) VALUES (${t}, ${surface}, 'manuell', ${req.clientIp ?? null})
+      ON CONFLICT (tournament) DO UPDATE SET surface = EXCLUDED.surface, source = 'manuell', updated_at = now(), updated_by = EXCLUDED.updated_by`;
+    log('INFO', `surface ${t} = ${surface} from ${req.clientIp}`);
+    return { ok: true };
+  },
+
+  // After a manual rank from the Steckbrief: put it into the profile at once (the job does the same every 3 h).
+  'POST /api/player/rank-refresh': async req => {
+    const key = String((await readBody(req, 500)).key ?? '');
+    const [m] = await db`SELECT rank, scale FROM ps_tennis_manual_ranks WHERE name_key = ${key} ORDER BY entered_at DESC LIMIT 1`;
+    if (!m) return { ok: false };
+    await db`UPDATE ps_tennis_players SET rank = ${m.rank > 0 ? m.rank : null}, rank_source = ${m.rank > 0 ? `manuell, ${({ itf: 'ITF-Rangliste', atp_wta: 'ATP/WTA', junior: 'Junioren' })[m.scale] ?? m.scale}` : 'manuell: kein Ranking'}
+      WHERE player_key = ${key} AND coalesce(rank_source, '') NOT LIKE '%Liste'`;
+    return { ok: true };
+  },
+
+  'POST /api/player/match-note': async req => {
+    const b = await readBody(req, 2000);
+    const key = String(b.key ?? ''), slug = String(b.slug ?? ''), note = String(b.note ?? '').trim().slice(0, 300);
+    const [m] = await db`SELECT 1 FROM ps_tennis_player_matches WHERE player_key = ${key} AND slug = ${slug}`;
+    if (!m) return { status: 400, body: { ok: false, message: 'Spiel unbekannt' } };
+    if (note) await db`INSERT INTO ps_tennis_match_notes (player_key, slug, note, updated_by) VALUES (${key}, ${slug}, ${note}, ${req.clientIp ?? null})
+      ON CONFLICT (player_key, slug) DO UPDATE SET note = EXCLUDED.note, updated_at = now(), updated_by = EXCLUDED.updated_by`;
+    else await db`DELETE FROM ps_tennis_match_notes WHERE player_key = ${key} AND slug = ${slug}`;
     return { ok: true };
   },
 

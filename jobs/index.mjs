@@ -48,6 +48,12 @@ export const JOBS = [
     load: () => import('./signals-resolve.mjs'),
   },
   {
+    name: 'tennis-players',
+    description: 'Spielerprofile Tennis: neue abgeschlossene Spiele (inkl. Walkover) holen, Bilanz/Form/Ranking je Spieler neu berechnen',
+    every: 3 * 60 * 60, live: true, then: [], timeoutSec: 20 * 60,
+    load: () => import('./tennis-players.mjs'),
+  },
+  {
     name: 'football-odds',
     description: 'Fußball-Spielpläne und 1X2-Quoten (Pinnacle, Betfair, Bet365) von TheStatsAPI holen – nur Spiele in 12 h, eine Quote pro Spiel, festes Budget',
     every: 60 * 60, live: true, then: ['football-scan'], timeoutSec: 15 * 60,

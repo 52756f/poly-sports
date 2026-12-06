@@ -135,3 +135,54 @@ test('mail: header injection is stripped, UTF-8 subject encoded, body base64', (
   assert.equal(Buffer.from(body, 'base64').toString('utf8'), 'Grüße');
   assert.ok(m.split('\r\n').every(l => l.length <= 998));
 });
+
+test('players: level, gender, surface and tournament matching', async () => {
+  const { levelOf, genderOf, surfaceFromGround, tournamentKey, tournamentOf, surfacesFromSofa } = await import('../lib/tennis-players.mjs');
+  assert.equal(levelOf('itf', 'M15 Monastir: A vs B'), 'M15');
+  assert.equal(levelOf('atp', 'Champaign: A vs B'), 'Challenger');
+  assert.equal(levelOf('wta', 'Courmayeur: A vs B'), 'WTA 125');
+  assert.equal(genderOf('itf', 'W35'), 'w');
+  assert.equal(genderOf('itf', 'ITF'), null);
+  assert.equal(surfaceFromGround('Hardcourt indoor'), 'Halle');
+  assert.equal(surfaceFromGround('Hardcourt outdoor'), 'Hart');
+  assert.equal(surfaceFromGround('Red clay'), 'Sand');
+  assert.equal(surfaceFromGround(undefined), null);
+  assert.equal(tournamentOf('M15 San Diego, CA: A vs B'), 'M15 San Diego, CA');
+  assert.equal(tournamentKey('ITF M15 San Diego 2 Men'), tournamentKey('M15 San Diego, CA'));
+  assert.equal(tournamentKey('ITF M15 Sharm El Sheikh 20 Men Doubles'), tournamentKey('M15 Sharm ElSheikh'));
+  assert.notEqual(tournamentKey('ITF M25 Monastir 8 Men'), tournamentKey('M15 Monastir'));
+  assert.deepEqual(surfacesFromSofa([{ tournament: { name: 'ITF W15 Antalya 3 Women' }, groundType: 'Clay' }], ['W15 Antalya', 'W15 Lima']),
+    [{ tournament: 'W15 Antalya', surface: 'Sand' }]);
+});
+
+test('players: matches from history + signals, walkover, summary with form/streak/surface', async () => {
+  const { buildPlayerMatches, summarizePlayers } = await import('../lib/tennis-players.mjs');
+  const h = (slug, day, a, b, winner, price, isVoid = false) => ({ slug, tier: 'itf', title: `M15 Monastir: ${a} vs ${b}`, player_a: a, player_b: b,
+    winner, void: isVoid, price_a: price, start_time: new Date(`2026-11-${day}T10:00:00Z`) });
+  const history = [h('s1', 10, 'Ann Ax', 'Bea Bo', 'Ann Ax', 0.6), h('s2', 11, 'Ann Ax', 'Cy Co', 'Cy Co', 0.7), h('s3', 12, 'Dee Do', 'Ann Ax', null, null, true)];
+  const signals = [{ event_slug: 's2', tier: 'itf', match: 'M15 Monastir: Ann Ax vs Cy Co', player_a: 'Ann Ax', player_b: 'Cy Co', rank_a: 900, rank_b: 400,
+      ask_a: 0.71, ask_b: 0.31, result: 'loss', winner: 'Cy Co', start_time: new Date('2026-11-11T10:00:00Z') },
+    { event_slug: 's4', tier: 'itf', match: 'M15 Monastir: Ann Ax vs Ed Eo', player_a: 'Ann Ax', player_b: 'Ed Eo', rank_a: null, rank_b: null,
+      ask_a: 0.55, ask_b: 0.47, result: 'win', winner: 'Ann Ax', start_time: new Date('2026-11-13T10:00:00Z') }];
+  const rows = buildPlayerMatches(history, signals, t => t === 'M15 Monastir' ? 'Hart' : null);
+  const ann = rows.filter(r => r.player === 'Ann Ax');
+  assert.equal(ann.length, 4);
+  const s2 = ann.find(r => r.slug === 's2');
+  assert.equal(s2.source, 'both'); assert.equal(s2.price, 0.7); assert.equal(s2.rank, 900); assert.equal(s2.opp_rank, 400);
+  assert.equal(rows.find(r => r.player === 'Bea Bo').price, 0.4);
+  assert.equal(ann.find(r => r.slug === 's3').result, 'void');
+  const [p] = summarizePlayers(ann);
+  assert.equal(p.form, 'SANS');                   // newest first: s4 win, s3 void, s2 loss, s1 win
+  assert.equal(p.streak, 1);
+  assert.deepEqual([p.matches, p.wins, p.losses, p.voids], [3, 2, 1, 1]);
+  assert.deepEqual(p.surfaces, { Hart: { w: 2, l: 1 } });
+  assert.equal(p.exp_wins, 1.85);
+});
+
+test('players: old "ITF … Men" titles map to the same tournament and level', async () => {
+  const { tournamentOf, levelOf } = await import('../lib/tennis-players.mjs');
+  assert.equal(tournamentOf('ITF M15 Båstad Men: A vs B'), 'M15 Båstad');
+  assert.equal(tournamentOf('ITF W15 Tianjin 3 Women: A vs B'), 'W15 Tianjin 3');
+  assert.equal(levelOf('itf', 'ITF W15 Tianjin 3 Women: A vs B'), 'W15');
+  assert.equal(tournamentOf('Champaign: A vs B'), 'Champaign');
+});

@@ -43,6 +43,7 @@
       <a href="#tennis"    data-page="tennis"    class="nav-item" title="Tennis"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis</span></a>
       <a href="#football"  data-page="football"  class="nav-item" title="Fußball"><i data-lucide="goal" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Fußball</span></a>
       <a href="#rankings"  data-page="rankings"  class="nav-item" title="Ranglisten"><i data-lucide="list-ordered" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Ranglisten</span></a>
+      <a href="#players"   data-page="players"   class="nav-item" title="Spieler"><i data-lucide="contact" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Spieler</span></a>
       <a href="#scalper"   data-page="scalper"   class="nav-item" title="Wetter-Scalper"><i data-lucide="cloud-sun" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Wetter-Scalper</span></a>
       <a href="#politics"  data-page="politics"  class="nav-item hidden" title="Politik"><i data-lucide="landmark" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Politik</span></a>
       <a href="#positions" data-page="positions" class="nav-item" title="Positionen"><i data-lucide="wallet" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Positionen</span></a>
@@ -102,6 +103,17 @@
         <div id="rankings-help"></div>
         <div id="rankings-missing"></div>
         <div id="rankings-entries"></div>
+      </section>
+
+      <!-- Spieler: Tennis-Profile (Bilanz, Form, Belag) + Steckbrief; Belag je Turnier eintragen -->
+      <section id="page-players" data-title="Spieler" class="page hidden space-y-6">
+        <div class="card p-4 flex flex-wrap items-center gap-3">
+          <i data-lucide="search" class="w-5 h-5 text-muted shrink-0"></i>
+          <input id="players-q" type="search" placeholder="Spieler suchen (Name, mind. 2 Zeichen) – leer = Spieler der nächsten Spiele" class="input flex-1 min-w-64" aria-label="Spieler suchen">
+          <span id="players-info" class="text-xs text-muted"></span>
+        </div>
+        <div id="players-table"></div>
+        <div id="surfaces-table"></div>
       </section>
 
       <!-- Fußball -->
@@ -169,6 +181,16 @@
     </div>
   </main>
 </div>
+
+<!-- Steckbrief: slide-over from the right, opened by any [data-player] link -->
+<div id="player-backdrop" class="hidden fixed inset-0 z-40 bg-black/50"></div>
+<aside id="player-panel" class="hidden fixed inset-y-0 right-0 z-50 w-full max-w-3xl bg-page border-l border-line overflow-y-auto overflow-x-hidden" role="dialog" aria-modal="true" aria-labelledby="player-name">
+  <div class="sticky top-0 z-10 bg-surface/90 backdrop-blur border-b border-line px-4 md:px-6 py-3 flex items-center justify-between gap-3">
+    <div class="min-w-0"><h2 id="player-name" class="font-semibold text-lg truncate">Spieler</h2><div id="player-sub" class="text-xs text-muted"></div></div>
+    <button id="player-close" class="btn" title="Schließen (Esc)"><i data-lucide="x" class="w-4 h-4"></i></button>
+  </div>
+  <div id="player-body" class="p-4 md:p-6 space-y-6"></div>
+</aside>
 
 <script src="vendor/lucide.min.js"></script>
 <script src="vendor/chart.umd.min.js"></script>
