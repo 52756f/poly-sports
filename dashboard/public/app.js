@@ -362,7 +362,7 @@ const pages = {
     const done = d.positions.filter(p => p.result), wins = done.filter(p => p.result === 'win').length;
     const pnl = d.positions.some(p => p.pnl != null) ? d.positions.reduce((a, p) => a + (p.pnl ?? 0), 0) : null;
     const r = st.risk || {};
-    const open = d.positions.filter(p => isNum(p.value));
+    const open = d.positions.filter(p => !p.final && isNum(p.value));
     const openVal = open.length ? { value: open.reduce((a, p) => a + p.value, 0), upnl: open.reduce((a, p) => a + p.upnl, 0) } : null;
     $('#scalper-kpis').html = [
       kpiCard({ label: 'Modus', icon: 'flask-conical', value: st.dry_run ? 'Papier' : 'LIVE', valueClass: st.dry_run ? 'text-warn' : 'text-neg',
@@ -371,7 +371,7 @@ const pages = {
         iconClass: isNum(pnl) && pnl < 0 ? 'bg-neg-soft text-neg' : 'bg-pos-soft text-pos' }),
       kpiCard({ label: 'Trefferquote', icon: 'target', value: done.length ? fmt.pct(wins / done.length) : '—', sub: done.length ? `${wins} von ${done.length} entschieden` : 'noch nichts entschieden' }),
       kpiCard({ label: 'Heute', icon: 'shield', value: fmt.signedUsd(r.pnl_today), valueClass: tone(r.pnl_today),
-        sub: r.stopped ? '<span class="text-neg">Tagesverlust erreicht – keine Käufe mehr</span>' : `offen ${fmt.num(r.open_n)} · Einsatz ${fmt.usd(r.notional_today)} von 20 $ · Stopp bei −5 $`, iconClass: 'bg-accent-soft text-accent' }),
+        sub: r.stopped ? '<span class="text-neg">Tagesverlust erreicht – keine Käufe mehr</span>' : `offen ${fmt.num(r.open_n)}${isNum(d.limits?.max_open_total) ? ` von ${d.limits.max_open_total}` : ''} · Einsatz ${fmt.usd(r.notional_today)}${isNum(d.limits?.daily_notional_cap) ? ` von ${fmt.usd(d.limits.daily_notional_cap)}` : ''}${isNum(d.limits?.daily_loss_cap) ? ` · Stopp bei ${fmt.signedUsd(d.limits.daily_loss_cap)}` : ''}`, iconClass: 'bg-accent-soft text-accent' }),
     ].join('');
 
     const phaseBadge = ph => ({ hard: badge('badge-neg', 'gesperrt (Meldung)'), pre: badge('badge-warn', 'vor Meldung'), post: badge('badge-pos', 'nach Meldung'), free: badge('badge-neutral', 'frei') })[ph] || badge('badge-neutral', '—');
@@ -422,7 +422,7 @@ const pages = {
         { key: 'metar_phase', label: 'Phase', render: r => phaseBadge(r.metar_phase) },
         { key: 'n', label: 'Scans', align: 'right', render: r => fmt.num(r.n) },
       ],
-      empty: ['cloud-sun', 'Noch keine Entscheidungen', 'Entscheidungen entstehen nur in den Einstiegsfenstern: Shanghai 11:30–14:00, Beijing 14:07–17:00 Ortszeit (04:30–07:00 und 07:07–10:00 MEZ).'],
+      empty: ['cloud-sun', 'Noch keine Entscheidungen', 'Entscheidungen entstehen nur in den Einstiegsfenstern der Städte (Ortszeit, siehe Stadt-Karten oben).'],
     });
     dataTable('scalper-positions', {
       title: 'Papier-Käufe', rows: d.positions, defaultSort: 'opened_at', defaultDir: -1,
@@ -433,12 +433,14 @@ const pages = {
         { key: 'temp_label', label: 'Stufe' },
         { key: 'entry_price', label: 'Preis', align: 'right', render: r => fmt.price(r.entry_price) },
         { key: 'cost', label: 'Einsatz', align: 'right', render: r => fmt.usd(r.cost) },
-        { key: 'last_bid', label: 'Aktuell', align: 'right', sortValue: r => r.status === 'open' ? r.last_bid : null,
-          render: r => r.status !== 'open' ? '<span class="text-muted">—</span>' : isNum(r.last_bid)
-            ? `${fmt.price(r.last_bid)} <span class="text-muted text-xs">Geld · Brief ${fmt.price(r.last_ask)}</span><div class="text-muted text-xs">${fmt.ago(r.last_price_at)}</div>`
-            : '<span class="text-muted">noch kein Kurs</span>' },
-        { key: 'value', label: 'Wert jetzt', align: 'right', sortValue: r => r.value,
-          render: r => isNum(r.value) ? `${fmt.usd(r.value)}<div class="text-xs ${tone(r.upnl)}">${fmt.signedUsd(r.upnl)} offen</div>` : '<span class="text-muted">—</span>' },
+        { key: 'unit_price', label: 'Aktuell', align: 'right', sortValue: r => r.unit_price,
+          render: r => r.final
+            ? (isNum(r.unit_price) ? `${fmt.price(r.unit_price)}<div class="text-muted text-xs">${r.status === 'exited' ? 'Verkaufspreis' : 'Auszahlung je Anteil'}</div>` : '<span class="text-muted">Auflösung offen</span>')
+            : isNum(r.last_bid)
+              ? `${fmt.price(r.last_bid)} <span class="text-muted text-xs">Geld · Brief ${fmt.price(r.last_ask)}</span><div class="text-muted text-xs">${fmt.ago(r.last_price_at)}</div>`
+              : '<span class="text-muted">noch kein Kurs</span>' },
+        { key: 'value', label: 'Wert', align: 'right', sortValue: r => r.value,
+          render: r => isNum(r.value) ? `${fmt.usd(r.value)}<div class="text-xs ${tone(r.upnl)}">${fmt.signedUsd(r.upnl)} ${r.final ? 'Ergebnis' : 'offen'}</div>` : '<span class="text-muted">—</span>' },
         { key: 'nowcast_p', label: 'Nowcast', align: 'right', render: r => fmt.pct(r.nowcast_p) },
         { key: 'metar_phase', label: 'Phase', render: r => `${phaseBadge(r.metar_phase)} <span class="text-muted text-xs">${isNum(r.min_from_obs) ? r.min_from_obs + ' min' : ''}</span>` },
         { key: 'status', label: 'Stand', render: r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren')

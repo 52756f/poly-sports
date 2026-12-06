@@ -348,6 +348,16 @@ const api = {
   'GET /api/scalper': async () => {
     const [st] = await db`SELECT instance, updated_at, status FROM sv2_status WHERE instance = 'beijing-shanghai'`;
     const num = v => v == null ? null : Number(v);
+    // Price and value per position: open → bid now (unrealized); resolved → payout per share (win 1, loss 0, void 0.5);
+    // exited → exit price. Before, resolved rows showed "—" and looked like missing data (user 2026-12-06).
+    const posValue = r => {
+      const unit = r.status === 'open' ? num(r.last_bid)
+        : r.result === 'win' ? 1 : r.result === 'loss' ? 0 : r.result === 'void' ? 0.5
+        : r.status === 'exited' ? num(r.exit_price) : null;
+      if (unit == null) return { unit_price: null, value: null, upnl: null, final: r.status !== 'open' };
+      const value = +(Number(r.shares) * unit).toFixed(4);
+      return { unit_price: unit, value, upnl: +(value - Number(r.cost)).toFixed(4), final: r.status !== 'open' };
+    };
     const decisions = (await db`SELECT d.city, d.ymd, d.decision, d.reason, d.leader_temp, d.leader_ask, d.metar_phase, d.detail, d.first_at, d.last_at, d.n, d.nowcast_p,
         c.timezone
       FROM sv2_decisions d LEFT JOIN sv2_cities c ON c.instance = d.instance AND c.city = d.city
@@ -359,9 +369,7 @@ const api = {
       WHERE p.instance = 'beijing-shanghai' ORDER BY p.opened_at DESC LIMIT 200`)
       .map(r => ({ ...r, entry_price: num(r.entry_price), shares: num(r.shares), cost: num(r.cost), exit_price: num(r.exit_price), pnl: num(r.pnl), min_from_obs: num(r.min_from_obs), nowcast_p: num(r.nowcast_p),
         last_bid: num(r.last_bid), last_ask: num(r.last_ask),
-        // Open positions: current value at the bid and unrealized result.
-        value: r.status === 'open' && r.last_bid != null ? +(Number(r.shares) * Number(r.last_bid)).toFixed(4) : null,
-        upnl: r.status === 'open' && r.last_bid != null ? +(Number(r.shares) * Number(r.last_bid) - Number(r.cost)).toFixed(4) : null }));
+        ...posValue(r) }));
     const collapses = (await db`SELECT city, ymd, temp_label, from_ask, to_ask, started_at, metar_phase, min_from_obs
       FROM sv2_collapses WHERE instance = 'beijing-shanghai' ORDER BY started_at DESC LIMIT 200`)
       .map(r => ({ ...r, from_ask: num(r.from_ask), to_ask: num(r.to_ask), min_from_obs: num(r.min_from_obs) }));
@@ -372,7 +380,11 @@ const api = {
       return { phase: ph, buys: ps.length, resolved: done.length, wins: done.filter(x => x.result === 'win').length,
         pnl: ps.some(x => x.pnl != null) ? ps.reduce((a, x) => a + (x.pnl ?? 0), 0) : null, collapses: collapses.filter(c => c.metar_phase === ph).length };
     });
-    return { status: st ? { ...st.status, updated_at: st.updated_at } : null, decisions, positions, collapses, byPhase };
+    // Risk limits from the instance params (were hard-coded "20 $" / "−5 $" in the page before 2026-12-06).
+    const [inst] = await db`SELECT params FROM sv2_instances WHERE name = 'beijing-shanghai'`.catch(() => []);
+    const pr = inst?.params ?? {};
+    const limits = { daily_notional_cap: num(pr.daily_notional_cap), daily_loss_cap: num(pr.daily_loss_cap), max_open_total: num(pr.max_open_total) };
+    return { status: st ? { ...st.status, updated_at: st.updated_at } : null, limits, decisions, positions, collapses, byPhase };
   },
 
   'GET /api/politics': async () => {
