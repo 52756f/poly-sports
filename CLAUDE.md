@@ -151,7 +151,7 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
 
 ## Tuesday ranking reminder (built 2026-12-04)
 - Job `rankings-reminder` (every 30 min, live): on Tuesdays (Europe/Vienna) sends a mail at 08:00 — and again at 18:00 — if ATP and/or WTA were not uploaded that Tuesday. One mail per slot (key `rankings_reminder_YYYYMMDD_H` in ps_metrics).
-- Mail via SMTP of the user's own domain (user decision): `lib/mail.mjs` (nodemailer, installed in /root/polymarket), settings in `poly-sports/.env`: `SMTP_HOST`, `SMTP_PORT` (587 STARTTLS / 465 SSL), `SMTP_USER`, `SMTP_PASS`; optional `MAIL_TO` (default = SMTP_USER, user decision) and `MAIL_FROM`. `.env` is re-read per send (no restart needed). Test: `node tools/send-test-mail.mjs`. Until set, the job reports "Mail nicht möglich: … fehlt".
+- Mail via SMTP of the user's own domain (user decision): `lib/mail.mjs` — **system `curl` (SMTP), no npm mail package** (user 2026-12-06; nodemailer removed: 22 advisories, only needed for this mail). Login goes to curl via the child's environment (`--variable %SMTP_PASS --expand-user`), never argv or disk; message built in mail.mjs (UTF-8, base64 body). Settings in `poly-sports/.env`: `SMTP_HOST`, `SMTP_PORT` (587 STARTTLS / 465 SSL), `SMTP_USER`, `SMTP_PASS`; optional `MAIL_TO` (default = SMTP_USER, user decision) and `MAIL_FROM`. `.env` is re-read per send (no restart needed). Test: `node tools/send-test-mail.mjs`. Until set, the job reports "Mail nicht möglich: … fehlt".
 - Ranking lookup in tennis-scan uses `rankIndex` (lib/names.mjs): exact name key, else unique match where all name parts of one name appear in the other (middle names, e.g. "Stefan Haita" ↔ "Stefan Horia Haita").
 
 ## Wetter-Scalper tab (ScalperV2, 2026-12-04)
