@@ -28,3 +28,9 @@
 User 2026-12-05: **„lass es so“**. Keine NO-Strategien bei Fußball.
 - Der einzige Hinweis (NO Remis 0,15–0,20, +3,5 %) ist nicht signifikant, und die Gebühren (≈ 3 % des Einsatzes) würden ihn fast auffressen.
 - Frauenfußball mit A bleibt das stärkste Muster.
+
+## Nachtrag 2026-12-06: Ligenauswahl hält nicht
+- **Test:** Favorit 0,50–0,80, Ligen ausgewählt bis 19.11., danach geprüft bis 5.12.
+- **Gute Ligen (z ≥ 1):** vorher +32,6 % → danach +5,4 % (84 Käufe, z 0,6). Mit ROI ≥ 10 % als Auswahl: danach −4,4 %.
+- **Schlechte Ligen (z ≤ −1):** vorher −27,6 % → danach −11,2 % (41 Käufe). Schwacher Hinweis, dass ein Ausschluss eher trägt als eine Auswahl.
+- **User:** keinen wöchentlichen Sammel-Job, weiter Papierdaten sammeln. Später mit `tools/football-history.mjs` nachladen und den Test wiederholen.
