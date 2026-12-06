@@ -637,6 +637,31 @@ const pages = {
 // the dead-zone control Z red.
 const lineColor = (i, key) => (key === 'Z' ? '--neg' : key === 'F' ? '--muted' : i < 4 ? `--chart-${i + 2}` : '--text-2');
 
+// "Auswertung nach Merkmal": decided paper buys grouped by one feature at a time (level, price, side, ranks, lead time,
+// spread). z shows how far the hits are from what the prices predicted; only |z| ≥ 2 stands out from chance.
+function facetsCard(st) {
+  if (!st.facets?.length || !st.decided.length) return '';
+  const zCell = z => !isNum(z) ? '—' : `<span class="${z >= 2 ? 'text-pos font-semibold' : z <= -2 ? 'text-neg font-semibold' : 'text-muted'}">${z > 0 ? '+' : ''}${z.toFixed(1).replace('.', ',')}${z >= 2 ? ' ★' : z <= -2 ? ' ⚠' : ''}</span>`;
+  const table = f => `<div class="border border-line rounded-lg overflow-hidden">
+    <div class="px-4 py-2 bg-elevated/40 text-sm font-semibold text-ink">${esc(f.title)}</div>
+    <div class="overflow-x-auto"><table class="w-full text-sm">
+      <thead><tr><th class="th">Gruppe</th><th class="th text-right">Käufe</th><th class="th text-right">Treffer</th><th class="th text-right">Ø Preis</th><th class="th text-right">Gewinn</th><th class="th text-right">z</th></tr></thead>
+      <tbody>${f.groups.map(g => `<tr class="hover:bg-elevated/60">
+        <td class="td text-ink-2">${esc(g.label)}</td>
+        <td class="td text-right num">${fmt.num(g.n)} <span class="text-muted text-xs">(${g.wins}/${g.losses})</span></td>
+        <td class="td text-right num ${isNum(g.hit) ? (g.hit > g.avg_price ? 'text-pos' : 'text-neg') : ''}">${fmt.pct(g.hit)}</td>
+        <td class="td text-right num">${fmt.price(g.avg_price)}</td>
+        <td class="td text-right num ${tone(g.pnl)}">${fmt.signedUsd(g.pnl)}</td>
+        <td class="td text-right num">${zCell(g.z)}</td></tr>`).join('')}</tbody>
+    </table></div></div>`;
+  return `<div class="card mt-4 md:mt-6 overflow-hidden">
+    <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-semibold">Auswertung nach Merkmal</h2>
+      <span class="text-xs text-muted">Alle entschiedenen Papier-Käufe, je Merkmal anders gruppiert. z = Abstand der Treffer zu dem, was die Preise erwarten ließen; erst ab ±2 mehr als Zufall (★ besser, ⚠ schlechter).</span>
+    </div>
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 p-4 md:p-6">${st.facets.map(table).join('')}</div></div>`;
+}
+
 async function renderSignalStats(sport) {
   const st = await api(`api/signals/stats?sport=${sport}`);
   const head = ['Strategie', 'Signale', 'Entschieden', 'Trefferquote', 'Ø Preis', `Papier-Gewinn (${st.shares} Shares)`, 'Rendite'];
@@ -656,6 +681,7 @@ async function renderSignalStats(sport) {
         <td class="td text-right num ${tone(x.pnl)}">${fmt.signedUsd(x.pnl)}</td>
         <td class="td text-right num ${tone(x.roi)}">${fmt.signedPct(x.roi)}</td></tr>`).join('')}</tbody>
     </table></div></div>
+    ${facetsCard(st)}
     <div class="card p-6 mt-4 md:mt-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-semibold">Laufende Auswertung: Papier-Gewinn kumuliert</h2>

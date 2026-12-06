@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { TENNIS_STRATEGIES, strategyKeys, isMainTour, tourOf, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, strategyKeys, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
 import { rankIndex, nameKey } from '../lib/names.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -255,6 +255,55 @@ async function shareMounted() {
 }
 
 // ── API ──────────────────────────────────────────────────────────────────────
+// "Auswertung nach Merkmal" (user 2026-12-06: "die Ergebnisse von allen Seiten beleuchten"): decided paper buys grouped
+// by one feature at a time. z = (wins − Σ price) / √Σ price·(1−price): how far the hit count is from what the prices
+// predicted; |z| < 2 is indistinguishable from chance. Voids count half a win (refund at 0.5 is not modelled exactly).
+function signalFacets(sport, done, SH) {
+  const N = v => (v === null || v === undefined ? null : Number(v));
+  const level = r => {
+    if (sport !== 'tennis') return r.tier || '—';
+    if (r.tier === 'itf') return itfLevel('itf', r.match) ?? 'ITF';
+    const main = isMainTour(r.tier, r.match);
+    return r.tier === 'atp' ? (main ? 'ATP-Tour' : 'Challenger') : (main ? 'WTA-Tour' : 'WTA 125');
+  };
+  const band = r => { const p = N(r.pm_price), lo = Math.floor(p * 20 + 1e-9) / 20;
+    return `${lo.toFixed(2).replace('.', ',')}–${(lo + 0.05).toFixed(2).replace('.', ',')}`; };
+  const lead = r => { const t = r.decided_at ?? r.first_seen; if (!t) return '—';
+    const h = (new Date(r.start_time) - new Date(t)) / 3_600_000;
+    return h < 2 ? 'unter 2 h' : h < 8 ? '2–8 h' : h < 24 ? '8–24 h' : 'über 24 h'; };
+  const spread = r => { const s = N(r.spread); return s === null ? '—' : s <= 0.0105 ? '≤ 1 ¢' : s <= 0.0205 ? '2 ¢' : '3–4 ¢'; };
+  const ranks = r => r.rank_a && r.rank_b ? 'beide bekannt' : r.rank_a || r.rank_b ? 'nur einer bekannt' : 'keiner bekannt';
+  const ORDER = { lead: ['unter 2 h', '2–8 h', '8–24 h', 'über 24 h', '—'], spread: ['≤ 1 ¢', '2 ¢', '3–4 ¢', '—'] };
+  const defs = [
+    { key: 'level', title: sport === 'tennis' ? 'Turnierstufe' : 'Liga', f: level, sort: 'n', max: sport === 'tennis' ? 20 : 12 },
+    { key: 'band', title: 'Preis beim Kauf', f: band, sort: 'label' },
+    { key: 'side', title: 'Favorit oder Außenseiter', f: r => r.pick === r.favourite ? 'Favorit' : 'Außenseiter', sort: 'n' },
+    ...(sport === 'tennis' ? [{ key: 'ranks', title: 'Rangliste', f: ranks, sort: 'n' }] : []),
+    { key: 'lead', title: 'Vorlauf bis Spielbeginn', f: lead, sort: 'lead' },
+    { key: 'spread', title: 'Spread beim Kauf', f: spread, sort: 'spread' },
+  ];
+  return defs.map(d => {
+    const g = new Map();
+    for (const r of done) {
+      const k = d.f(r), p = N(r.pm_price);
+      const x = g.get(k) ?? { label: k, n: 0, wins: 0, losses: 0, voids: 0, sp: 0, var: 0, pnl: 0 };
+      x.n++; x.sp += p; x.var += p * (1 - p);
+      if (r.result === 'win') { x.wins++; x.pnl += SH * (1 - p); }
+      else if (r.result === 'loss') { x.losses++; x.pnl -= SH * p; }
+      else { x.voids++; x.pnl += SH * (0.5 - p); }
+      g.set(k, x);
+    }
+    let groups = [...g.values()].map(x => ({ label: x.label, n: x.n, wins: x.wins, losses: x.losses,
+      hit: x.wins + x.losses ? x.wins / (x.wins + x.losses) : null, avg_price: x.sp / x.n, pnl: +x.pnl.toFixed(2),
+      z: x.var > 0 ? +((x.wins + 0.5 * x.voids - x.sp) / Math.sqrt(x.var)).toFixed(2) : null }));
+    if (d.sort === 'n') groups.sort((a, b) => b.n - a.n);
+    else if (d.sort === 'label') groups.sort((a, b) => a.label.localeCompare(b.label));
+    else groups.sort((a, b) => ORDER[d.sort].indexOf(a.label) - ORDER[d.sort].indexOf(b.label));
+    if (d.max) groups = groups.slice(0, d.max);
+    return { key: d.key, title: d.title, groups };
+  });
+}
+
 const api = {
   'GET /api/config': async () => ({
     politicsUntil: POLITICS_UNTIL,
@@ -289,7 +338,8 @@ const api = {
   // Paper-mode evaluation: every BUY signal as if 5 shares were bought at pm_price.
   'GET /api/signals/stats': async (req, url) => {
     const sport = url.searchParams.get('sport') || 'tennis';
-    const rows = await db`SELECT strategy, tier, pm_price, result, resolved_at, start_time, match, pick FROM ps_signals
+    const rows = await db`SELECT strategy, tier, pm_price, result, resolved_at, start_time, match, pick, favourite, rank_a, rank_b, spread,
+        decided_at, first_seen FROM ps_signals
       WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
     const tiers = sport === 'tennis' ? ['atp', 'wta', 'itf']
       : Object.entries(rows.reduce((a, r) => (a[r.tier] = (a[r.tier] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
@@ -333,7 +383,7 @@ const api = {
       tier: r.tier, pm_price: N(r.pm_price), result: r.result, pnl: +pnlOf(r).toFixed(2) }));
     const pending = rows.filter(r => !r.result && r.start_time < new Date()).length;
     const upcoming = rows.filter(r => !r.result && r.start_time >= new Date()).length;
-    return { shares: SH, lines, stats, timeline, decided, pending, upcoming };
+    return { shares: SH, lines, stats, timeline, decided, pending, upcoming, facets: signalFacets(sport, done, SH) };
   },
 
   'GET /api/signals': async (req, url) => {
