@@ -160,7 +160,7 @@ function dataTable(id, opts) {
     <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <h2 class="font-semibold">${esc(opts.title)}</h2>
-        <span class="bg-elevated text-ink-2 text-xs font-medium px-2.5 py-0.5 rounded-full num">${fmt.num(total)}</span>
+        <span class="bg-elevated text-ink-2 text-xs font-medium px-2.5 py-0.5 rounded-full num" title="${rows.length === total ? '' : `${fmt.num(total)} insgesamt`}">${fmt.num(rows.length)}</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         ${opts.filters ? `<div class="flex gap-1" role="group">${opts.filters.options.map(([v, l]) => `<button class="pill ${st.filter === v ? 'active' : ''}" data-filter="${esc(v)}">${esc(l)}</button>`).join('')}</div>` : ''}
