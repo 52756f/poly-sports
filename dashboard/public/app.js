@@ -215,7 +215,7 @@ function renderChart(id, build, empty) {
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 const signalColumns = (sport) => [
-  { key: 'start', label: 'Start', render: r => `${fmt.dt(r.start)}${started(r) ? ' ' + badge('badge-neutral', 'läuft') : ''}`, text: r => fmt.dt(r.start) },
+  { key: 'start', label: 'Start', render: r => `${fmt.dt(r.start)}${running(r) ? ' ' + badge('badge-neutral', 'läuft') : ''}`, text: r => fmt.dt(r.start) },
   ...(sport === 'football' ? [{ key: 'league', label: 'Liga', render: r => esc(String(r.league || '').toUpperCase()) }] : []),
   { key: 'match', label: 'Spiel', render: r => `<span class="text-ink">${esc(r.match)}</span>` },
   ...(sport === 'tennis' ? [
@@ -233,6 +233,10 @@ const signalColumns = (sport) => [
   ] : []),
 ];
 const started = r => r.start && new Date(r.start).getTime() <= Date.now();
+// Finished and resolved matches leave the signal lists (user 2026-12-06); they stay in "Entschiedene Kaufsignale".
+const unresolved = rows => (rows ?? []).filter(r => !r.result);
+// "läuft" only for a started match without result, up to 6 h after start (a tennis match or football game is over by then).
+const running = r => started(r) && !r.result && Date.now() - new Date(r.start).getTime() < 6 * 3600_000;
 const decisionFilter = { options: [['ALL', 'Alle'], ['BUY', 'Kaufen'], ['SKIP', 'Auslassen']], test: (r, f) => r.decision === f };
 
 // ScalperV2 skip reasons → German.
@@ -275,7 +279,7 @@ const pages = {
       </div>${b.last_run ? modeBadge(b.mode) : badge('badge-neutral', 'Noch nicht gelaufen')}</div>`).join('');
 
     dataTable('overview-signals', {
-      title: 'Nächste Kauf-Signale', rows: d.signals, pageSize: 5, defaultSort: 'start',
+      title: 'Nächste Kauf-Signale', rows: unresolved(d.signals), pageSize: 5, defaultSort: 'start',
       columns: [{ key: 'sport', label: 'Sport', render: r => esc(catLabel[r.sport] || r.sport) }, ...signalColumns().filter(c => c.key !== 'decision')],
       empty: ['radar', 'Keine Kauf-Signale', 'Die Scanner haben noch nichts gefunden oder sind noch nicht eingerichtet.'],
     });
@@ -286,7 +290,7 @@ const pages = {
     await renderSignalStats('tennis');
     const { signals } = await api('api/signals?sport=tennis');
     dataTable('tennis-table', {
-      title: 'Tennis-Spiele und Signale', rows: signals, columns: signalColumns('tennis'), filters: decisionFilter, defaultSort: 'start',
+      title: 'Tennis-Spiele und Signale', rows: unresolved(signals), columns: signalColumns('tennis'), filters: decisionFilter, defaultSort: 'start',
       rowClass: r => started(r) ? 'opacity-50' : '',
       empty: ['target', 'Keine Tennis-Spiele', 'In den nächsten 36 Stunden gibt es keine passenden Einzel. Gestartete Spiele werden grau angezeigt.'],
     });
@@ -296,9 +300,9 @@ const pages = {
     $('#football-table').html ||= tableSkeleton();
     await renderSignalStats('football');
     const { signals } = await api('api/signals?sport=football');
-    const leagues = [...new Set(signals.map(s => s.league).filter(Boolean))].sort();
+    const leagues = [...new Set(unresolved(signals).map(s => s.league).filter(Boolean))].sort();
     dataTable('football-table', {
-      title: 'Fußball-Spiele und Signale', rows: signals, columns: signalColumns('football'), defaultSort: 'start',
+      title: 'Fußball-Spiele und Signale', rows: unresolved(signals), columns: signalColumns('football'), defaultSort: 'start',
       filters: leagues.length
         ? { options: [['ALL', 'Alle Ligen'], ...leagues.map(l => [l, l])], test: (r, f) => r.league === f }
         : decisionFilter,
