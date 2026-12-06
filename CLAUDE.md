@@ -107,6 +107,13 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
 - **Worker (simple coding + audits):** subagent `deepseek-worker` (`~/.claude/agents/deepseek-worker.md`, model haiku; tools Bash/Read/Edit/Write/Grep/Glob) runs `node tools/deepseek.mjs --mode code|audit|ask --file <path>... "<task>"` (DeepSeek chat API; `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` = deepseek-v4-pro in `.env`; `--model deepseek-flash` for quick/cheap). The tool refuses `.env*`/key files (also via symlink) and any file/task containing a secret value from `.env`/`.env.trading`. The agent applies code with Edit, runs `node --check`, verifies audit findings; no git, no systemctl, no DB writes, no Polymarket, no .env. Claude reviews its changes before commit/restart. Files go to DeepSeek (external) — send only what the task needs. Built 2026-12-05.
 - **Log review:** subagent `log-watch` (`~/.claude/agents/log-watch.md`, model haiku, read-only) checks worker/dashboard logs, systemd journal and job runs (`node tools/job-report.mjs [hours]` — read-only report from ps_jobs/ps_job_runs) and reports problems. Never restarts anything, never talks to Polymarket.
 
+## Checks, tests, DB reads (2026-12-06)
+- **Before every restart/commit: skill `check`** (`~/.claude/skills/check`) — syntax of changed files, `node --test test/*.test.mjs`, a dry run of the touched job, then the restart procedure.
+- `test/unit.test.mjs` (node:test, no DB/network): strategy bands A–F/Z, ITF death zones, main-tour filter, tourOf, nameKey/rankIndex, team matching, ranking PDF parser, categories, mail building. **Changing a decision rule → update its test case in the same change.**
+- `tools/sql.mjs "<query>"` (or `-` for stdin/heredoc): **read-only** DB queries (BEGIN READ ONLY, 60 s timeout, row cap) — use instead of `node -e` one-liners. Writes only via migrations/scripts.
+- Global hooks (`~/.claude/settings.json`, scripts in `~/.claude/hooks/`): `node --check` after every Edit/Write of a .mjs/.js file; any Bash command that even mentions `.env.trading` or `PRIVATE_KEY` is blocked (also in doc text — edit such docs with the Edit tool), and Read/Edit of `.env.trading` is denied.
+- Polymarket API facts (paging, prices-history, winners, market shapes): skill `polymarket-api`.
+
 ## Tennis scanner (step 1 built 2026-12-04)
 - Job `tennis-scan` (every 10 min, DRY; no ordering code yet — even if switched to live it runs DRY). Singles only (atp-/wta-/itf- slugs; no doubles, no UTR), pre-game ≥ 30 min, horizon 36 h, spread ≤ 0.04, ≥ 5 shares at best ask (checked on the CLOB book before BUY).
 - **Both strategies run in paper mode** (user decision 2026-12-04; "im Papermode ist alles erlaubt" — experiment freely in DRY, LIVE needs approval):

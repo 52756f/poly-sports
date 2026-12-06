@@ -1,0 +1,125 @@
+// Unit tests for the pure helpers that decide what gets bought or matched. No DB, no network.
+// Run: node --test test/        (also part of /check)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { TENNIS_STRATEGIES, isMainTour, tourOf, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES } from '../lib/tennis-strategies.mjs';
+import { nameKey, rankIndex } from '../lib/names.mjs';
+import { normTeam, teamsMatch } from '../lib/teams.mjs';
+import { parseRankingsText } from '../lib/rankings.mjs';
+import { categoryFromText } from '../lib/polymarket.mjs';
+import { buildMessage } from '../lib/mail.mjs';
+
+const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
+const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, ...c });
+
+test('tennis: main tour is detected, Challenger / WTA 125 / ITF are not', () => {
+  for (const t of ['US Open: Sinner vs Alcaraz', 'Rolex Paris Masters: A vs B', 'Swiss Indoors Basel: A vs B',
+    'Brisbane International: A vs B', 'ATP World Tour Finals: A vs B', 'Wimbledon: A vs B'])
+    assert.equal(isMainTour('atp', t), true, t);
+  for (const t of ['Champaign: A vs B', 'Hersonissos 4: A vs B', 'Courmayeur: A vs B'])
+    assert.equal(isMainTour('wta', t), false, t);
+  // ITF is never main tour, whatever the title says
+  assert.equal(isMainTour('itf', 'M25 Open de X: A vs B'), false);
+  // the event name is only the part before the colon (player names cannot trigger it)
+  assert.equal(isMainTour('atp', 'Champaign: Open Smith vs Cup Jones'), false);
+});
+
+test('tennis: tourOf gives the gender pool', () => {
+  assert.equal(tourOf('itf', 'M25 Monastir: A vs B'), 'atp');
+  assert.equal(tourOf('itf', 'W15 Antalya: A vs B'), 'wta');
+  assert.equal(tourOf('itf', 'Something else'), null);
+  assert.equal(tourOf('wta', 'Courmayeur: A vs B'), 'wta');
+});
+
+test('tennis: favourite strategy price bands (edges inclusive)', () => {
+  assert.equal(ok('A', { tier: 'itf', ask: 0.60 }), true);
+  assert.equal(ok('A', { tier: 'itf', ask: 0.85 }), true);
+  assert.equal(ok('A', { tier: 'itf', ask: 0.86 }), false);
+  assert.equal(ok('C', { tier: 'itf', ask: 0.75 }), true);
+  assert.equal(ok('C', { tier: 'atp', ask: 0.75 }), false);          // C is ITF only
+  // D: ITF 0.50–0.55 or 0.70–0.80; Challenger/WTA125 0.80–0.95
+  assert.equal(ok('D', { tier: 'itf', ask: 0.52 }), true);
+  assert.equal(ok('D', { tier: 'itf', ask: 0.60 }), false);
+  assert.equal(ok('D', { tier: 'itf', ask: 0.80 }), true);
+  assert.equal(ok('D', { tier: 'atp', ask: 0.75 }), false);
+  assert.equal(ok('D', { tier: 'atp', ask: 0.90 }), true);
+  // E needs both ranks and a ratio ≥ 3
+  assert.equal(ok('E', { tier: 'itf', ask: 0.70, favRank: 100, dogRank: 300 }), true);
+  assert.equal(ok('E', { tier: 'itf', ask: 0.70, favRank: 100, dogRank: 299 }), false);
+  assert.equal(ok('E', { tier: 'itf', ask: 0.70, favRank: 100, dogRank: null }), false);
+  // Z control: non-ITF 0.50 ≤ ask < 0.80
+  assert.equal(ok('Z', { tier: 'atp', ask: 0.50 }), true);
+  assert.equal(ok('Z', { tier: 'atp', ask: 0.80 }), false);
+  assert.equal(ok('Z', { tier: 'itf', ask: 0.60 }), false);
+});
+
+test('tennis: model strategy B avoids ITF death zones, F has no zones', () => {
+  assert.deepEqual(ITF_DOG_DEATH_ZONES, [[0.20, 0.30], [0.45, 0.50]]);
+  assert.equal(modelPriceOk(S.B, 'itf', 0.25), false);
+  assert.equal(modelPriceOk(S.B, 'itf', 0.30), true);                 // zone is [lo, hi)
+  assert.equal(modelPriceOk(S.B, 'itf', 0.47), false);
+  assert.equal(modelPriceOk(S.B, 'atp', 0.25), true);                 // zones apply to ITF only
+  assert.equal(modelPriceOk(S.F, 'itf', 0.25), true);
+  assert.deepEqual(strategyKeys('A+C+D'), ['A', 'C', 'D']);
+  assert.deepEqual(strategyKeys(null), []);
+});
+
+test('names: nameKey ignores order, accents, hyphens and case', () => {
+  assert.equal(nameKey('Linda Klimovicova'), nameKey('Klimovicova, Linda'));
+  assert.equal(nameKey('Jérémy Chardy'), nameKey('CHARDY, JEREMY'));
+  assert.equal(nameKey('Anna-Lena Friedsam'), nameKey('Friedsam Anna Lena'));
+});
+
+test('names: rankIndex exact, middle-name fallback, ambiguity → null', () => {
+  const idx = rankIndex([
+    { name_key: nameKey('Stefan Horia Haita'), rank: 812 },
+    { name_key: nameKey('Igor Marcondes'), rank: 640 },
+    { name_key: nameKey('Juan Pablo Garcia'), rank: 900 },
+    { name_key: nameKey('Juan Carlos Garcia'), rank: 901 },
+  ]);
+  assert.equal(idx('Igor Marcondes'), 640);
+  assert.equal(idx('Stefan Haita'), 812);                    // shorter name inside longer entry
+  assert.equal(idx('Igor Ribeiro Marcondes'), 640);          // longer name contains entry
+  assert.equal(idx('Juan Garcia'), null);                    // two hits → no guess
+  assert.equal(idx('Haita'), null);                          // single part never matches loosely
+});
+
+test('football: team matching', () => {
+  assert.equal(normTeam('FC Bayern München'), normTeam('Bayern Munchen'));
+  assert.equal(teamsMatch('Internazionale', 'Inter'), true);
+  assert.equal(teamsMatch('Arsenal Women', 'Arsenal WFC'), true);
+  assert.equal(teamsMatch('Real Madrid', 'Real Sociedad'), false);
+  assert.equal(teamsMatch('Manchester United', 'Manchester City'), false);
+  const aliases = new Map([['psg', 'germain paris saint']]);
+  assert.equal(teamsMatch('PSG', 'Paris Saint-Germain', aliases), true);
+});
+
+test('rankings: ATP and WTA PDF text lines parse', () => {
+  const atp = parseRankingsText([
+    'Rank  Player                 Natl     Points',
+    '     1     Sinner, Jannik       (ITA)    12800',
+    '    12 T   Rublev, Andrey                 3500',
+  ].join('\n'));
+  assert.equal(atp.tour, 'atp');
+  assert.deepEqual(atp.players.map(p => [p.rank, p.name]), [[1, 'Jannik Sinner'], [12, 'Andrey Rublev']]);
+  const wta = parseRankingsText('   1483      (1480)       KOSTINA, ARINA       4   3\n');
+  assert.equal(wta.tour, 'wta');
+  assert.equal(wta.players[0].rank, 1483);
+  assert.equal(wta.players[0].name_key, nameKey('Arina Kostina'));
+});
+
+test('categories from title/slug', () => {
+  assert.equal(categoryFromText('M25 Monastir: A vs B'), 'tennis');
+  assert.equal(categoryFromText('Highest temperature in Munich on December 6?'), 'weather');
+  assert.equal(categoryFromText('Bitcoin Up or Down'), 'crypto');
+  assert.equal(categoryFromText('Will Arsenal FC win on 2026-12-06?'), 'football');
+});
+
+test('mail: header injection is stripped, UTF-8 subject encoded, body base64', () => {
+  const m = buildMessage({ from: 'bot@example.org', to: 'me@example.org', subject: 'Rangliste fällig\r\nBcc: evil@x.org', text: 'Grüße' });
+  assert.equal(/^Bcc:/m.test(m), false);
+  assert.match(m, /^Subject: =\?UTF-8\?B\?/m);
+  const body = m.split('\r\n\r\n')[1].replace(/\r\n/g, '');
+  assert.equal(Buffer.from(body, 'base64').toString('utf8'), 'Grüße');
+  assert.ok(m.split('\r\n').every(l => l.length <= 998));
+});
