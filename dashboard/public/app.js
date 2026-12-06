@@ -296,6 +296,48 @@ const pages = {
     });
   },
 
+  // Manual ranks (user 2026-12-06): players of upcoming matches without a rank in the ATP/WTA PDFs; entries count 60 days.
+  async rankings() {
+    $('#rankings-missing').html ||= tableSkeleton();
+    const d = await api('api/rankings/manual');
+    const scaleLabel = s => s === 'itf' ? 'ITF' : s === 'atp_wta' ? 'ATP/WTA' : s === 'junior' ? 'Junior' : '—';
+    $('#rankings-help').html = `<div class="card p-4 md:p-6 text-sm text-ink-2 space-y-1">
+      <p>Spieler aus kommenden Matches ohne Rang in den ATP/WTA-Listen. Rang eintragen und speichern (<b>0</b> = Spieler hat kein Ranking) — der Eintrag gilt <b>${d.days} Tage</b>, danach erscheint der Spieler wieder hier.</p>
+      <p class="text-muted">Skala: <b>ITF</b> = ITF-World-Tennis-Tour-Rangliste, <b>ATP/WTA</b> = ATP/WTA-Rang, <b>Junior</b> = ITF-Junioren-Rang (0, wenn unbekannt; nur für die Auswertung, nicht fürs Modell). Das Ranglistenmodell (B, E, F) vergleicht nur zwei Ränge derselben Skala — hat der Gegner einen ATP/WTA-Rang, hilft ein ITF-Rang für dieses Match nicht.</p>
+      <p id="rank-manual-msg" class="hidden"></p></div>`;
+    dataTable('rankings-missing', {
+      title: 'Rang fehlt', rows: d.missing, defaultSort: 'next', pageSize: 25,
+      filters: { options: [['ALL', 'Alle'], ['atp', 'Herren'], ['wta', 'Damen']], test: (r, f) => r.tour === f },
+      columns: [
+        { key: 'name', label: 'Spieler', render: r => `<span class="text-ink">${esc(r.name)}</span>${r.expired ? ' ' + badge('badge-warn', 'abgelaufen') : ''}` },
+        { key: 'tour', label: 'Tour', render: r => r.tour === 'wta' ? 'Damen' : 'Herren' },
+        { key: 'next', label: 'Nächstes Match', render: r => fmt.dt(r.next), text: r => fmt.dt(r.next) },
+        { key: 'tournament', label: 'Turnier', render: r => esc(r.tournament) },
+        { key: 'opponent', label: 'Gegner', render: r => `${esc(r.opponent)}${r.opp_scale ? ` <span class="text-muted">${r.opp_rank ? '#' + r.opp_rank + ' ' : ''}${scaleLabel(r.opp_scale)}</span>` : ''}` },
+        { key: 'price', label: 'Preis', align: 'right', render: r => fmt.price(r.price) },
+        { key: 'matches', label: 'Matches', align: 'right' },
+        { key: 'entry', label: 'Rang eintragen', sortable: false, render: r => `<span class="inline-flex items-center gap-1">
+            <input type="number" min="0" max="9999" placeholder="0 = keiner" inputmode="numeric" class="input w-20 py-1" data-rank-input="${esc(r.tour)}|${esc(r.name)}" aria-label="Rang ${esc(r.name)}">
+            <select class="input py-1" data-rank-scale="${esc(r.tour)}|${esc(r.name)}"><option value="itf"${r.opp_scale === 'atp_wta' ? '' : ' selected'}>ITF</option><option value="atp_wta"${r.opp_scale === 'atp_wta' ? ' selected' : ''}>ATP/WTA</option><option value="junior">Junior</option></select>
+            <button class="btn py-1" data-rank-save="${esc(r.tour)}|${esc(r.name)}" title="Speichern"><i data-lucide="check" class="w-4 h-4"></i></button></span>` },
+      ],
+      empty: ['list-checks', 'Nichts offen', 'Alle Spieler der kommenden Matches haben einen Rang (PDF oder Eintrag jünger als 60 Tage).'],
+    });
+    dataTable('rankings-entries', {
+      title: 'Eingetragene Ränge (gültig)', rows: d.entries, defaultSort: 'days_left', pageSize: 10,
+      columns: [
+        { key: 'name', label: 'Spieler', render: r => `<span class="text-ink">${esc(r.name)}</span>` },
+        { key: 'tour', label: 'Tour', render: r => r.tour === 'wta' ? 'Damen' : 'Herren' },
+        { key: 'rank', label: 'Rang', align: 'right', render: r => r.rank ? fmt.num(r.rank) : '<span class="text-muted">ohne Rang</span>' },
+        { key: 'scale', label: 'Skala', render: r => scaleLabel(r.scale) },
+        { key: 'entered_at', label: 'Eingetragen', render: r => fmt.dt(r.entered_at), text: r => fmt.dt(r.entered_at) },
+        { key: 'days_left', label: 'Gültig noch', align: 'right', render: r => `<span class="${r.days_left < 7 ? 'text-warn' : ''}">${Math.max(0, Math.floor(r.days_left))} Tage</span>` },
+        { key: 'del', label: '', sortable: false, render: r => `<button class="btn py-1" data-rank-del="${r.id}" title="Löschen"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` },
+      ],
+      empty: ['list-ordered', 'Noch keine Einträge', 'Einträge aus der Liste oben erscheinen hier mit ihrer Restlaufzeit.'],
+    });
+  },
+
   async football() {
     $('#football-table').html ||= tableSkeleton();
     await renderSignalStats('football');
@@ -700,6 +742,34 @@ async function uploadRankings(inp) {
   }
   inp.value = '';
 }
+
+// Manual rank page: one delegated handler (the tables are re-rendered on refresh).
+function rankMsg(text, cls) { const m = $('#rank-manual-msg'); if (m) { m.className = cls; m.textContent = text; } }
+async function saveManualRank(key) {
+  const [tour, ...rest] = key.split('|'), name = rest.join('|');
+  const inp = $$('[data-rank-input]').find(x => x.dataset.rankInput === key), sel = $$('[data-rank-scale]').find(x => x.dataset.rankScale === key);
+  const rank = Number(inp?.value);
+  if (inp?.value === '' || !Number.isInteger(rank) || rank < 0 || rank > 9999) { rankMsg('Bitte einen Rang eingeben: 1–9999, oder 0 = kein Ranking.', 'text-neg'); inp?.focus(); return; }
+  try {
+    await api('api/rankings/manual', { method: 'POST', body: JSON.stringify({ tour, name, rank, scale: sel?.value || 'itf' }) });
+    rankMsg(`${name}: ${rank ? `Rang ${rank}` : 'kein Ranking'} gespeichert (gilt 60 Tage).`, 'text-pos');
+    inp.value = ''; inp.blur();
+    load('rankings');
+  } catch (e) { rankMsg(`Fehler: ${e.message}`, 'text-neg'); }
+}
+document.addEventListener('click', async e => {
+  const save = e.target.closest?.('[data-rank-save]');
+  if (save) return saveManualRank(save.dataset.rankSave);
+  const del = e.target.closest?.('[data-rank-del]');
+  if (del) {
+    if (!confirm('Eintrag löschen?')) return;
+    try { await api('api/rankings/manual/delete', { method: 'POST', body: JSON.stringify({ id: Number(del.dataset.rankDel) }) }); load('rankings'); }
+    catch (err) { rankMsg(`Fehler: ${err.message}`, 'text-neg'); }
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches?.('[data-rank-input]')) saveManualRank(e.target.dataset.rankInput);
+});
 
 // ── Navigation & refresh ─────────────────────────────────────────────────────
 async function load(page = currentPage) {

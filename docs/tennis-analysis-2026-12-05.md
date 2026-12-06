@@ -91,3 +91,12 @@ Definiert in `lib/tennis-strategies.mjs`. Ein Signal kann mehrere Strategien tra
 - **ITF** (~11.000): Favorit 0,50–0,60 +5,4 % (z 2,9 ★), 0,70–0,80 +2,7 % (z 2,1 ★); Außenseiter fast überall ☠.
 - **Vorschlag** (ATP/WTA-Tour raus, ITF-Fokus, D auf 0,50–0,60, neue G = Challenger-Außenseiter 0,20–0,40, Z auf Challenger-Favoriten) — **User: „vorläufig lassen wir alles laufen“**. Nach 1–2 Wochen Papierdaten neu prüfen. Gleiches gilt für Fußball (Männer raus → nur Frauen, offen).
 - **Kurz danach, User: „ATP/WTA gleich raus“** → tennis-scan überspringt die ATP/WTA-Tour (`isMainTour` in `lib/tennis-strategies.mjs`); Challenger, WTA 125 und ITF laufen weiter, alle Strategien sonst unverändert. Z prüft damit Challenger-/WTA-125-Favoriten 0,50–0,80.
+
+## Nachtrag 2026-12-06: eigene Elo-Wertung bringt nichts, manuelle Ränge
+- `tools/tennis-elo.mjs [K] [minSpiele]`: Elo aus allen ~15.000 Polymarket-Einzeln seit 25.8., Spiel für Spiel nur mit früheren Ergebnissen (kein Blick in die Zukunft). Geprüft an 3.409 ITF-Spielen ab 15.10., bei denen beide Spieler ≥ 3 frühere Spiele hatten.
+  - **Vorhersage:** Elo liegt deutlich schlechter als der Polymarket-Preis (log-loss 0,67 gegen 0,52). Eine Mischung aus Preis und Elo gibt Elo das Gewicht 0,07, bringt also praktisch nichts.
+  - **Kaufregeln** (Elo-Vorteil ≥ 0,05 bis 0,15): bis Mitte November −4 bis −13 %, danach +2 bis +14 % (z ≤ 1,5). Das kippt hin und her, ist also Zufall.
+  - **Vermutlicher Grund:** Polymarket listet nur einen Teil der ITF-Spiele, Elo sieht zu wenige Ergebnisse je Spieler. Der Markt weiß mehr (Form, Belag, Verletzungen, Live-Info).
+- **Recherche (gemini-research):** keine ITF-Rangliste als Download oder API. WTN und UTR gibt es nur für Partner, Scraping ist laut AGB verboten. Die WTT-Rangliste endet angeblich 2026 (unbestätigt).
+- **User:** Ränge werden von Hand auf der Dashboard-Seite „Ranglisten“ eingetragen, je Eintrag 60 Tage gültig. Danach zeigt sich in den Papierdaten, ob B, E und F damit besser werden.
+

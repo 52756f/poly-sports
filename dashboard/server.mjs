@@ -7,7 +7,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { TENNIS_STRATEGIES, strategyKeys } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, strategyKeys, isMainTour, tourOf, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
+import { rankIndex, nameKey } from '../lib/names.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(HERE, '..', '.env');
@@ -427,7 +428,7 @@ const api = {
     return { jobs, runs, now: new Date().toISOString() };
   },
 
-  // Tennis rankings: the only write action of the dashboard (weekly PDF upload; no trading).
+  // Tennis rankings: weekly PDF upload (dashboard write actions: this, manual ranks, USDC.e → pUSD request; no trading).
   'GET /api/rankings': async () => ({
     tours: await db`
       SELECT t.tour, count(r.*)::int AS players, max(r.rank) AS max_rank,
@@ -456,6 +457,57 @@ const api = {
       const message = e.status === 413 ? 'Datei zu groß (max. 25 MB).' : 'Upload fehlgeschlagen: Das PDF konnte nicht gelesen oder gespeichert werden.';
       return { status: e.status || 400, body: { ok: false, message } };
     }
+  },
+
+  // Manual tennis ranks (user 2026-12-06): the page "Ranglisten" lists players of upcoming matches that have no rank in
+  // the ATP/WTA PDF lists and no manual entry younger than 60 days; the user types the rank in. Second write action.
+  'GET /api/rankings/manual': async () => {
+    const days = MANUAL_RANK_DAYS;
+    const pdf = await db`SELECT tour, name_key, rank FROM ps_tennis_rankings`;
+    const pdfIdx = { atp: rankIndex(pdf.filter(r => r.tour === 'atp')), wta: rankIndex(pdf.filter(r => r.tour === 'wta')) };
+    const entries = await db`SELECT DISTINCT ON (tour, name_key) id, tour, name, name_key, rank, scale, entered_at,
+        (entered_at > now() - make_interval(days => ${days})) AS valid,
+        ${days} - extract(epoch FROM now() - entered_at)::float / 86400 AS days_left
+      FROM ps_tennis_manual_ranks ORDER BY tour, name_key, entered_at DESC`;
+    const man = new Map(entries.map(e => [`${e.tour}:${e.name_key}`, e]));
+    const sigs = await db`SELECT tier, match, player_a, player_b, ask_a, ask_b, start_time FROM ps_signals
+      WHERE sport = 'tennis' AND start_time > now() AND result IS NULL ORDER BY start_time`;
+    const missing = new Map();
+    for (const g of sigs) {
+      if (isMainTour(g.tier, g.match)) continue;
+      const tour = tourOf(g.tier, g.match); if (!tour) continue;
+      const pl = [[g.player_a, g.ask_a], [g.player_b, g.ask_b]];
+      pl.forEach(([name, ask], i) => {
+        if (pdfIdx[tour](name)) return;
+        const key = `${tour}:${nameKey(name)}`, m = man.get(key);
+        if (m?.valid) return;
+        const [opp] = pl[1 - i], oppPdf = pdfIdx[tour](opp), oppMan = man.get(`${tour}:${nameKey(opp)}`);
+        const row = missing.get(key) ?? { name, tour, matches: 0, next: g.start_time, tournament: String(g.match).split(':')[0],
+          opponent: opp, opp_rank: oppPdf ?? (oppMan?.valid && (oppMan.rank > 0 || oppMan.scale === 'junior') ? oppMan.rank : null), opp_scale: oppPdf ? 'atp_wta' : oppMan?.valid && (oppMan.rank > 0 || oppMan.scale === 'junior') ? oppMan.scale : null,
+          price: ask === null ? null : Number(ask), expired: m ? m.entered_at : null };
+        row.matches++; missing.set(key, row);
+      });
+    }
+    return { days, missing: [...missing.values()], entries: entries.filter(e => e.valid) };
+  },
+
+  'POST /api/rankings/manual': async req => {
+    const b = await readBody(req, 2000);
+    const name = String(b.name ?? '').trim().slice(0, 80), tour = b.tour, scale = b.scale, rank = Number(b.rank);
+    if (!name || !['atp', 'wta'].includes(tour) || !['itf', 'atp_wta', 'junior'].includes(scale) || !Number.isInteger(rank) || rank < 0 || rank > 9999)
+      return { status: 400, body: { ok: false, message: 'Name, Tour, Skala und Rang (0 = kein Ranking, sonst 1–9999) angeben.' } };
+    const [r] = await db`INSERT INTO ps_tennis_manual_ranks (tour, name, name_key, rank, scale, entered_by)
+      VALUES (${tour}, ${name}, ${nameKey(name)}, ${rank}, ${scale}, ${req.clientIp ?? null}) RETURNING id`;
+    log('INFO', `manual rank ${tour} ${name} = ${rank} (${scale}) from ${req.clientIp}`);
+    return { ok: true, id: r.id };
+  },
+
+  'POST /api/rankings/manual/delete': async req => {
+    const id = Number((await readBody(req, 200)).id);
+    if (!Number.isInteger(id)) return { status: 400, body: { ok: false, message: 'id fehlt' } };
+    await db`DELETE FROM ps_tennis_manual_ranks WHERE id = ${id}`;
+    log('INFO', `manual rank #${id} deleted from ${req.clientIp}`);
+    return { ok: true };
   },
 
   // USDC.e → pUSD on demand: the dashboard only queues a request (ps_job_requests); the worker runs the

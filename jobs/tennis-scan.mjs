@@ -8,8 +8,8 @@
 // DRY only for now: no orders are placed even if the job is switched to live (ordering comes later).
 import { sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
-import { rankIndex } from '../lib/names.mjs';
-import { TENNIS_STRATEGIES, modelPriceOk, isMainTour } from '../lib/tennis-strategies.mjs';
+import { rankIndex, nameKey } from '../lib/names.mjs';
+import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
 
 export const CONFIG = {
   minLeadMin: 30,          // never decide later than this before the start
@@ -58,8 +58,7 @@ async function book(token) {
 }
 
 const tierOf = slug => /^atp-/.test(slug) ? 'atp' : /^wta-/.test(slug) ? 'wta' : /^itf-/.test(slug) ? 'itf' : null;
-// ITF titles start with M15/M25 (men) or W15…W100 (women).
-export const tourOf = (tier, title) => tier === 'itf' ? (/^W\d/.test(title) ? 'wta' : /^M\d/.test(title) ? 'atp' : null) : tier;
+export { tourOf };   // moved to lib/tennis-strategies.mjs (shared with the dashboard)
 
 export async function run({ live = false, log = console.log } = {}) {
   if (live) log('WARN: job is set to LIVE, but tennis-scan has no ordering yet — running as DRY');
@@ -69,6 +68,10 @@ export async function run({ live = false, log = console.log } = {}) {
   const all = await sql`SELECT tour, name_key, rank FROM ps_tennis_rankings`;
   const ranks = { atp: rankIndex(all.filter(r => r.tour === 'atp')), wta: rankIndex(all.filter(r => r.tour === 'wta')) };
   const haveRanks = all.length > 0;
+  // Manual ranks for players missing in the PDF lists (dashboard page "Ranglisten"), newest entry within 60 days.
+  const manual = await sql`SELECT DISTINCT ON (tour, name_key) tour, name_key, rank, scale FROM ps_tennis_manual_ranks
+    WHERE entered_at > now() - make_interval(days => ${MANUAL_RANK_DAYS}) ORDER BY tour, name_key, entered_at DESC`;
+  const manualOf = new Map(manual.map(m => [`${m.tour}:${m.name_key}`, m]));
 
   const events = await fetchEvents();
   const stats = { matches: 0, buys: 0, by: Object.fromEntries(TENNIS_STRATEGIES.map(x => [x.key, 0])), noRank: 0, books: 0, bDropped: 0, tour: 0 };
@@ -95,7 +98,13 @@ export async function run({ live = false, log = console.log } = {}) {
 
     // Ranking model
     const tour = tourOf(tier, e.title);
-    for (const s of sides) s.rank = tour ? ranks[tour](s.name) : null;
+    for (const s of sides) {
+      const pdf = tour ? ranks[tour](s.name) : null, man = tour && !pdf ? manualOf.get(`${tour}:${nameKey(s.name)}`) : null;
+      const usable = man?.rank && man.scale !== 'junior';   // manual 0 = no ranking; junior ranks are not comparable
+      s.rank = pdf ?? (usable ? man.rank : null); s.scale = pdf ? 'atp_wta' : usable ? man.scale : null;
+    }
+    // An ITF rank and an ATP/WTA rank are different scales: the model only compares two ranks of the same scale.
+    if (sides[0].rank && sides[1].rank && sides[0].scale !== sides[1].scale) for (const s of sides) s.rank = null;
     let model = null;
     if (sides[0].rank && sides[1].rank) {
       const [a, b] = [sides[0].rank ** C.exponent, sides[1].rank ** C.exponent];

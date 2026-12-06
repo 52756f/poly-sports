@@ -44,7 +44,7 @@ export const JOBS = [
   {
     name: 'signals-resolve',
     description: 'Ergebnisse der Scanner-Signale nachtragen (gewonnen/verloren/abgesagt) für die Auswertung',
-    every: 30 * 60, live: true, then: [], timeoutSec: 10 * 60,
+    every: 10 * 60, live: true, then: [], timeoutSec: 10 * 60,
     load: () => import('./signals-resolve.mjs'),
   },
   {
