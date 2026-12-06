@@ -189,7 +189,7 @@ function dataTable(id, opts) {
   $$('[data-filter]', el).forEach(b => b.onclick = () => { st.filter = b.dataset.filter; st.page = 0; rerender(); });
   $$('[data-page-step]', el).forEach(b => b.onclick = () => { st.page += Number(b.dataset.pageStep); rerender(); });
   const s = $('[data-search]', el);
-  s.oninput = () => { st.q = s.value; st.page = 0; rerender(); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  s.oninput = () => { st.q = s.value; st.page = 0; const pos = s.selectionStart; rerender(); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(pos, pos); };   // keep the caret where it was (user: Entf/Backspace)
   icons();
 }
 

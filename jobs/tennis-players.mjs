@@ -7,7 +7,7 @@ import { sql } from '../lib/db.mjs';
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
 import { collectTennisHistory } from '../lib/tennis-history.mjs';
-import { applyWalkovers, buildPlayerMatches, parseTitle, summarizePlayers, surfacesFromSofa, tournamentOf } from '../lib/tennis-players.mjs';
+import { applyWalkovers, buildPlayerMatches, mergeAliases, parseTitle, summarizePlayers, surfacesFromSofa, tournamentOf } from '../lib/tennis-players.mjs';
 import { sofaGet } from '../lib/sofasport.mjs';
 import { BudgetError } from '../lib/statsapi.mjs';
 
@@ -76,7 +76,8 @@ export async function rebuildPlayers() {
     FROM ps_signals WHERE sport = 'tennis' AND result IS NOT NULL`;
   const surf = new Map((await sql`SELECT tournament, surface FROM ps_tennis_surfaces`).map(r => [r.tournament, r.surface]));
   const withdrew = new Map((await sql`SELECT slug, withdrew_key FROM ps_tennis_walkovers`).map(r => [r.slug, r.withdrew_key]));
-  const rows = applyWalkovers(buildPlayerMatches(history, signals, t => surf.get(t)), withdrew);
+  const merged = mergeAliases(buildPlayerMatches(history, signals, t => surf.get(t)));
+  const rows = applyWalkovers(merged, new Map([...withdrew].map(([slug, k]) => [slug, merged.alias.get(k) ?? k])));
 
   const lists = await sql`SELECT tour, name_key, rank FROM ps_tennis_rankings`;
   const idx = { m: rankIndex(lists.filter(r => r.tour === 'atp')), w: rankIndex(lists.filter(r => r.tour === 'wta')) };

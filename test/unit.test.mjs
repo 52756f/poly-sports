@@ -215,3 +215,21 @@ test('players: three Polymarket title shapes give one tournament; winner markets
   assert.equal(isMatchTitle('Will Ben Shelton win the 2026 Basel, Switzerland?', 'Yes', 'No'), false);
   assert.equal(isMatchTitle('M15 Monastir: A vs B', 'A', 'B'), true);
 });
+
+test('players: shortened names merge into the one full profile', async () => {
+  const { aliasMap, mergeAliases } = await import('../lib/tennis-players.mjs');
+  const m = aliasMap(new Map([['agustin cuellar eduardo', 'm'], ['agustin cuellar eduardo lorberg', 'm'], ['jing jing lu', 'w'], ['jia jing lu', 'w'],
+    ['juan martin', 'm'], ['juan cruz martin manzano', 'm'], ['juan martin perez', 'm'], ['ana li', 'w'], ['ana li chen', 'm']]));
+  assert.equal(m.get('agustin cuellar eduardo'), 'agustin cuellar eduardo lorberg');
+  assert.equal(m.has('jing jing lu'), false);              // repeated name part counts twice
+  assert.equal(m.has('juan martin'), false);               // two longer names fit → no guess
+  assert.equal(m.has('ana li'), false);                    // other gender
+  const row = (pk, player, ok, opp, slug, t, res) => ({ player_key: pk, player, opp_key: ok, opponent: opp, slug, tier: 'itf', level: 'M15', tournament: t, result: res, price: 0.6, rank: null, opp_rank: null });
+  const rows = [row('ab cd ef', 'Ab Cd Ef', 'x y', 'X Y', 's1', 'M15 A', 'win'), row('x y', 'X Y', 'ab cd ef', 'Ab Cd Ef', 's1', 'M15 A', 'loss'),
+    row('ab cd', 'Ab Cd', 'z w', 'Z W', 's2', 'M15 A', 'win'), row('z w', 'Z W', 'ab cd', 'Ab Cd', 's2', 'M15 A', 'loss'),
+    row('q r', 'Q R', 'u v', 'U V', 's3', 'M15 B', 'win'), row('q r s', 'Q R S', 'u v', 'U V', 's4', 'M15 C', 'win')];
+  const out = mergeAliases(rows);
+  assert.equal(out.filter(r => r.player_key === 'ab cd ef').length, 2);
+  assert.equal(out.find(r => r.slug === 's2' && r.player_key === 'z w').opponent, 'Ab Cd Ef');
+  assert.equal(out.filter(r => r.player_key === 'q r').length, 1);   // never played the same tournament → stays apart
+});

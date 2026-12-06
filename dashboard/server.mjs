@@ -9,7 +9,17 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { TENNIS_STRATEGIES, strategyKeys, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
 import { rankIndex, nameKey } from '../lib/names.mjs';
-import { SURFACES, tournamentOf } from '../lib/tennis-players.mjs';
+import { SURFACES, aliasMap, tournamentOf } from '../lib/tennis-players.mjs';
+
+// A name of an upcoming match without its own profile ("Agustin Eduardo Cuellar") → the one profile whose key holds all its
+// name parts plus more ("… Cuellar Lorberg"); null when none or several fit. Same rule as mergeAliases in the job.
+async function resolvePlayerKey(key) {
+  const parts = key.split(' ').filter(Boolean);
+  if (parts.length < 2) return null;
+  const longest = [...parts].sort((a, b) => b.length - a.length)[0];
+  const cands = await db`SELECT player_key FROM ps_tennis_players WHERE player_key LIKE ${'%' + longest + '%'}`;
+  return aliasMap(new Map([[key, null], ...cands.map(c => [c.player_key, null])])).get(key) ?? null;
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(HERE, '..', '.env');
@@ -592,16 +602,26 @@ const api = {
         WHERE p.player_key IN ${db(keys)} ORDER BY p.name` : [];
       const known = new Set(rows.map(r => r.player_key));
       const names = new Map(sigs.flatMap(s => [[nameKey(s.player_a), s.player_a], [nameKey(s.player_b), s.player_b]]));
-      for (const k of keys) if (!known.has(k)) rows.push({ player_key: k, name: names.get(k), matches: 0, wins: 0, losses: 0, voids: 0 });
+      for (const k of keys) if (!known.has(k)) {
+        const full = await resolvePlayerKey(k);           // shortened name → its full profile (once, not twice)
+        if (full && !known.has(full)) {
+          const [r] = await db`SELECT ${cols} FROM ps_tennis_players p LEFT JOIN ps_tennis_player_info i USING (player_key) WHERE p.player_key = ${full}`;
+          if (r) { rows.push(r); known.add(full); continue; }
+        }
+        if (!full) rows.push({ player_key: k, name: names.get(k), matches: 0, wins: 0, losses: 0, voids: 0 });
+      }
     }
     const [{ n, upd }] = await db`SELECT count(*)::int AS n, max(updated_at) AS upd FROM ps_tennis_players`;
     return { q, total: n, updated_at: isoOrNull(upd), players: rows.map(r => ({ ...r, exp_wins: N(r.exp_wins), last_match: isoOrNull(r.last_match) })) };
   },
 
   'GET /api/player': async (req, url) => {
-    const key = url.searchParams.get('key') || nameKey(url.searchParams.get('name') || '');
+    let key = url.searchParams.get('key') || nameKey(url.searchParams.get('name') || '');
     if (!key) return { status: 400, body: { ok: false, message: 'Spieler fehlt' } };
-    const [p] = await db`SELECT * FROM ps_tennis_players WHERE player_key = ${key}`;
+    let [p] = await db`SELECT * FROM ps_tennis_players WHERE player_key = ${key}`;
+    const short = p ? null : key;                       // shortened name in an upcoming match → full profile
+    if (!p) { const full = await resolvePlayerKey(key); if (full) { key = full; [p] = await db`SELECT * FROM ps_tennis_players WHERE player_key = ${key}`; } }
+    const isMe = n => { const k = nameKey(n); return k === key || (short && k === short); };
     const [info] = await db`SELECT * FROM ps_tennis_player_info WHERE player_key = ${key}`;
     const matches = await db`SELECT m.slug, m.start_time, m.level, m.tournament, coalesce(s.surface, m.surface) AS surface,
         m.opponent, m.opp_key, m.result, m.price, m.rank, m.opp_rank, n.note, o.form AS opp_form,
@@ -615,8 +635,8 @@ const api = {
     // Upcoming matches from our scans (not settled yet), so the profile also shows what is next.
     const next = await db`SELECT event_slug AS slug, start_time, match, player_a, player_b, ask_a, ask_b, decision, strategy
       FROM ps_signals WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours' ORDER BY start_time`;
-    const upcoming = next.filter(s => nameKey(s.player_a) === key || nameKey(s.player_b) === key).map(s => {
-      const a = nameKey(s.player_a) === key;
+    const upcoming = next.filter(s => isMe(s.player_a) || isMe(s.player_b)).map(s => {
+      const a = isMe(s.player_a);
       return { slug: s.slug, start: isoOrNull(s.start_time), tournament: String(s.match).split(':')[0], opponent: a ? s.player_b : s.player_a,
         price: N(a ? s.ask_a : s.ask_b), decision: s.decision, strategy: s.strategy };
     });
