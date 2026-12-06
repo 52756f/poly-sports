@@ -24,6 +24,12 @@ function patchNode(a, b) {
   for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
   if (a.nodeName === 'INPUT' || a.nodeName === 'TEXTAREA') { if (a !== document.activeElement && a.value !== b.value) a.value = b.value; return; }
   patchChildren(a, b);
+  // A <select> the user changed ignores later "selected" attributes: set its value from the new markup, or a reused
+  // row (rows shift when one leaves a filtered list) keeps showing the old choice (bug 2026-12-06, "Belag je Turnier").
+  if (a.nodeName === 'SELECT' && a !== document.activeElement) {
+    const want = (b.querySelector('option[selected]') ?? b.querySelector('option'))?.value ?? '';
+    if (a.value !== want) a.value = want;
+  }
 }
 function patchChildren(a, b) {
   const old = [...a.childNodes], neu = [...b.childNodes];
@@ -367,7 +373,7 @@ const pages = {
         { key: 'tournament', label: 'Turnier', render: r => `<span class="text-ink">${esc(r.tournament)}</span>${r.upcoming ? ' ' + badge('badge-info', 'demnächst') : ''}` },
         { key: 'matches', label: 'Spiele', align: 'right', render: r => fmt.num(r.matches) },
         { key: 'prio', label: 'Belag', render: r => surfaceSelect(r.tournament, r.surface), sortValue: r => (r.upcoming ? -1e6 : 0) - r.matches },
-        { key: 'source', label: 'Quelle', render: r => r.source ? badge(r.source === 'manuell' ? 'badge-info' : 'badge-neutral', r.source === 'manuell' ? 'manuell' : 'SofaSport') : '—' },
+        { key: 'source', label: 'Quelle', render: r => r.source ? badge(r.source === 'manuell' ? 'badge-info' : 'badge-neutral', ({ manuell: 'manuell', sofasport: 'SofaSport', titel: 'Polymarket-Titel', ort: 'gleicher Ort', recherche: 'Recherche' })[r.source] ?? r.source) : '—' },
       ],
       empty: ['check', 'Alle Turniere haben einen Belag', ''],
     });
@@ -836,7 +842,7 @@ document.addEventListener('keydown', e => {
 
 // ── Tennis players: links, form chips, Steckbrief panel ──────────────────────
 fmt.day = v => v ? new Date(v).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: '2-digit' }) : '—';
-const SURFACES = ['Hart', 'Halle', 'Sand', 'Rasen'];
+const SURFACES = ['Hart', 'Hart (Halle)', 'Sand', 'Sand (Halle)', 'Rasen', 'Teppich'];   // = lib/tennis-players.mjs
 const playerLink = (name, key) => `<button class="text-ink hover:text-accent underline decoration-dotted underline-offset-2" data-player="${esc(key || '')}" data-player-name="${esc(name)}">${esc(name)}</button>`;
 function tennisMatchCell(r) {
   if (!r.player_a || !r.player_b) return `<span class="text-ink">${esc(r.match)}</span>`;
@@ -862,6 +868,18 @@ async function openPlayer(key, name) {
   try { renderPlayer(await api(`api/player?${key ? `key=${encodeURIComponent(key)}` : `name=${encodeURIComponent(name)}`}`)); }
   catch (e) { $('#player-body').html = `<div class="card">${errorState(e)}</div>`; }
   icons();
+}
+// After a save: fetch the profile again in the background and patch it in place (no "lädt …", scroll and focus stay).
+async function refreshPlayer() {
+  if (!playerOpen) return;
+  const d = await api(`api/player?key=${encodeURIComponent(playerOpen.key)}`);
+  if (playerOpen?.key === d.key) renderPlayer(d);
+}
+// Small "✓ gespeichert" next to a control, gone after 2 s.
+function savedMark(el) {
+  el.parentElement?.querySelector('[data-saved]')?.remove();
+  el.insertAdjacentHTML('afterend', '<span data-saved class="text-pos text-xs ml-2 whitespace-nowrap">✓ gespeichert</span>');
+  const m = el.nextElementSibling; setTimeout(() => m?.remove(), 2000);
 }
 function closePlayer() {
   playerOpen = null;
@@ -936,7 +954,7 @@ async function savePlayerRank(tour) {
   try {
     await api('api/rankings/manual', { method: 'POST', body: JSON.stringify({ tour, name: playerOpen.name, rank, scale: $('#player-body [data-prank-scale]').value }) });
     await api('api/player/rank-refresh', { method: 'POST', body: JSON.stringify({ key: playerOpen.key }) }).catch(() => {});
-    openPlayer(playerOpen.key, playerOpen.name);
+    await refreshPlayer();
   } catch (e) { playerMsg(`Fehler: ${e.message}`, 'text-neg'); }
 }
 // Cancelled match: pick who withdrew (Polymarket settles every walkover 50/50 and does not say).
@@ -952,7 +970,7 @@ async function savePlayerInfo() {
   playerMsg('Speichert …', 'text-muted');
   try {
     await api('api/player/info', { method: 'POST', body: JSON.stringify(body) });
-    await openPlayer(playerOpen.key, playerOpen.name);
+    await refreshPlayer();
     playerMsg(`Gespeichert ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}.`, 'text-pos');
   }
   catch (e) { playerMsg(`Fehler: ${e.message}`, 'text-neg'); }
@@ -979,16 +997,24 @@ document.addEventListener('click', e => {
 document.addEventListener('change', async e => {
   const wo = e.target.closest?.('[data-wo]');
   if (wo && playerOpen) {
-    try { await api('api/player/walkover', { method: 'POST', body: JSON.stringify({ key: playerOpen.key, slug: wo.dataset.wo, who: wo.value }) }); openPlayer(playerOpen.key, playerOpen.name); }
+    wo.blur();
+    try { await api('api/player/walkover', { method: 'POST', body: JSON.stringify({ key: playerOpen.key, slug: wo.dataset.wo, who: wo.value }) }); savedMark(wo); await refreshPlayer(); }
     catch (err) { alert(`Walkover nicht gespeichert: ${err.message}`); }
     return;
   }
   const sel = e.target.closest?.('[data-surface]');
   if (!sel) return;
+  sel.blur();                                  // so the re-render may reset it (rows shift in the filtered list)
   try {
     await api('api/surface', { method: 'POST', body: JSON.stringify({ tournament: sel.dataset.surface, surface: sel.value }) });
-    if (playerOpen) openPlayer(playerOpen.key, playerOpen.name);
-    if (currentPage === 'players') load('players');
+    // No reload: mark the row; the list drops it at the next regular refresh. An open profile updates quietly.
+    savedMark(sel);
+    // In the list "ohne Belag" the row is done: fade it out (user: "wo ich was eingab kann dann ausblenden").
+    const row = sel.closest('#surfaces-table tr, #surfaces-table .p-4');
+    if (row && sel.value && tables['surfaces-table']?.filter === 'OPEN') {
+      row.style.transition = 'opacity .4s'; setTimeout(() => { row.style.opacity = '0'; }, 800); setTimeout(() => row.remove(), 1250);
+    }
+    if (playerOpen) await refreshPlayer();
   } catch (err) { alert(`Belag nicht gespeichert: ${err.message}`); }
 });
 document.addEventListener('keydown', e => {

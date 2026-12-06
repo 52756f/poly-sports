@@ -143,7 +143,10 @@ test('players: level, gender, surface and tournament matching', async () => {
   assert.equal(levelOf('wta', 'Courmayeur: A vs B'), 'WTA 125');
   assert.equal(genderOf('itf', 'W35'), 'w');
   assert.equal(genderOf('itf', 'ITF'), null);
-  assert.equal(surfaceFromGround('Hardcourt indoor'), 'Halle');
+  assert.equal(surfaceFromGround('Hardcourt indoor'), 'Hart (Halle)');
+  assert.equal(surfaceFromGround('Red clay indoor'), 'Sand (Halle)');
+  assert.equal(surfaceFromGround('Carpet indoor'), 'Teppich');
+  assert.equal(surfaceFromGround('Hard'), 'Hart');
   assert.equal(surfaceFromGround('Hardcourt outdoor'), 'Hart');
   assert.equal(surfaceFromGround('Red clay'), 'Sand');
   assert.equal(surfaceFromGround(undefined), null);
@@ -182,7 +185,7 @@ test('players: matches from history + signals, walkover, summary with form/strea
 test('players: old "ITF … Men" titles map to the same tournament and level', async () => {
   const { tournamentOf, levelOf } = await import('../lib/tennis-players.mjs');
   assert.equal(tournamentOf('ITF M15 Båstad Men: A vs B'), 'M15 Båstad');
-  assert.equal(tournamentOf('ITF W15 Tianjin 3 Women: A vs B'), 'W15 Tianjin 3');
+  assert.equal(tournamentOf('ITF W15 Tianjin 3 Women: A vs B'), 'W15 Tianjin');
   assert.equal(levelOf('itf', 'ITF W15 Tianjin 3 Women: A vs B'), 'W15');
   assert.equal(tournamentOf('Champaign: A vs B'), 'Champaign');
 });
@@ -198,4 +201,17 @@ test('players: walkover direction from the user marks both sides and the form', 
   assert.deepEqual(rows.map(r => r.wo), ['gave', 'got', null]);
   const [a] = summarizePlayers(rows.filter(r => r.player_key === 'a'));
   assert.equal(a.form, 'RS'); assert.equal(a.withdrawals, 1); assert.equal(a.voids, 1); assert.equal(a.matches, 1);
+});
+
+test('players: three Polymarket title shapes give one tournament; winner markets are no matches', async () => {
+  const { parseTitle, tournamentOf, levelOf, isMatchTitle } = await import('../lib/tennis-players.mjs');
+  assert.deepEqual(parseTitle('ITF MEN - SINGLES: M15 Monastir 28 (Tunisia), hard: Mae Malige vs Romain Andres'), { tournament: 'M15 Monastir', surface: 'Hart' });
+  assert.deepEqual(parseTitle("ITF WOMEN - SINGLES: W15 Cap d'Agde (France), clay: A vs B"), { tournament: "W15 Cap d'Agde", surface: 'Sand' });
+  assert.equal(tournamentOf('ITF M15 Båstad Men: A vs B'), 'M15 Båstad');
+  assert.equal(tournamentOf('ITF W15 Tianjin 3 Women: A vs B'), 'W15 Tianjin');
+  assert.equal(tournamentOf('M15 Monastir: A vs B'), 'M15 Monastir');
+  assert.equal(tournamentOf('Bogota 2: A vs B'), 'Bogota 2');              // Challenger keeps its number
+  assert.equal(levelOf('itf', 'ITF MEN - SINGLES: M25 Maribor (Slovenia), clay: A vs B'), 'M25');
+  assert.equal(isMatchTitle('Will Ben Shelton win the 2026 Basel, Switzerland?', 'Yes', 'No'), false);
+  assert.equal(isMatchTitle('M15 Monastir: A vs B', 'A', 'B'), true);
 });

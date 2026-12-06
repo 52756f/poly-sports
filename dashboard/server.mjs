@@ -9,6 +9,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { TENNIS_STRATEGIES, strategyKeys, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
 import { rankIndex, nameKey } from '../lib/names.mjs';
+import { SURFACES, tournamentOf } from '../lib/tennis-players.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(HERE, '..', '.env');
@@ -670,9 +671,14 @@ const api = {
       FROM ps_tennis_player_matches m LEFT JOIN ps_tennis_surfaces s USING (tournament)
       WHERE m.tournament IS NOT NULL GROUP BY m.tournament, s.surface, s.source, s.updated_at`;
     // Tournaments of upcoming scans first (what matters next), then by number of matches.
-    const next = new Set((await db`SELECT DISTINCT split_part(match, ':', 1) AS t FROM ps_signals
-      WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours'`).map(r => r.t.trim()));
-    for (const t of next) if (!rows.some(r => r.tournament === t)) rows.push({ tournament: t, matches: 0, last: null, surface: null });
+    const next = new Set((await db`SELECT DISTINCT match FROM ps_signals
+      WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours'`).map(r => tournamentOf(r.match)).filter(Boolean));
+    // Upcoming tournaments without a finished match yet: still show the surface that is already stored (bug 2026-12-06).
+    const stored = new Map((await db`SELECT tournament, surface, source, updated_at FROM ps_tennis_surfaces`).map(r => [r.tournament, r]));
+    for (const t of next) if (!rows.some(r => r.tournament === t)) {
+      const st = stored.get(t);
+      rows.push({ tournament: t, matches: 0, last: null, surface: st?.surface ?? null, source: st?.source ?? null, updated_at: st?.updated_at ?? null });
+    }
     return { surfaces: rows.map(r => ({ ...r, last: isoOrNull(r.last), updated_at: isoOrNull(r.updated_at), upcoming: next.has(r.tournament) })) };
   },
 
@@ -681,7 +687,7 @@ const api = {
     const t = String(b.tournament ?? '').trim().slice(0, 100), surface = b.surface;
     if (!t) return { status: 400, body: { ok: false, message: 'Turnier fehlt' } };
     if (!surface) { await db`DELETE FROM ps_tennis_surfaces WHERE tournament = ${t}`; return { ok: true }; }
-    if (!['Hart', 'Halle', 'Sand', 'Rasen'].includes(surface)) return { status: 400, body: { ok: false, message: 'Belag: Hart, Halle, Sand oder Rasen' } };
+    if (!SURFACES.includes(surface)) return { status: 400, body: { ok: false, message: `Belag: ${SURFACES.join(', ')}` } };
     await db`INSERT INTO ps_tennis_surfaces (tournament, surface, source, updated_by) VALUES (${t}, ${surface}, 'manuell', ${req.clientIp ?? null})
       ON CONFLICT (tournament) DO UPDATE SET surface = EXCLUDED.surface, source = 'manuell', updated_at = now(), updated_by = EXCLUDED.updated_by`;
     log('INFO', `surface ${t} = ${surface} from ${req.clientIp}`);

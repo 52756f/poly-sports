@@ -7,7 +7,7 @@ import { sql } from '../lib/db.mjs';
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { MANUAL_RANK_DAYS } from '../lib/tennis-strategies.mjs';
 import { collectTennisHistory } from '../lib/tennis-history.mjs';
-import { applyWalkovers, buildPlayerMatches, summarizePlayers, surfacesFromSofa, tournamentOf } from '../lib/tennis-players.mjs';
+import { applyWalkovers, buildPlayerMatches, parseTitle, summarizePlayers, surfacesFromSofa, tournamentOf } from '../lib/tennis-players.mjs';
 import { sofaGet } from '../lib/sofasport.mjs';
 import { BudgetError } from '../lib/statsapi.mjs';
 
@@ -45,12 +45,29 @@ export async function updateSurfaces({ log = console.log, fetch = true } = {}) {
     }
   }
   const events = files.flatMap(f => { try { return JSON.parse(fs.readFileSync(`${SOFA_CACHE}/${f}`, 'utf8')); } catch { return []; } });
-  const all = [...new Set((await sql`SELECT DISTINCT split_part(title, ':', 1) AS t FROM ps_tennis_history WHERE tier = 'itf'
-    UNION SELECT DISTINCT split_part(match, ':', 1) FROM ps_signals WHERE sport = 'tennis' AND tier = 'itf'`).map(r => tournamentOf(r.t)).filter(Boolean))];
+  const titles = (await sql`SELECT DISTINCT title AS t FROM ps_tennis_history WHERE tier = 'itf'
+    UNION SELECT DISTINCT match FROM ps_signals WHERE sport = 'tennis' AND tier = 'itf'`).map(r => r.t);
+  const all = [...new Set(titles.map(tournamentOf).filter(Boolean))];
+  // Titles of 2026-08-26..09-02 name the surface themselves (source 'titel', lowest rank: SofaSport and manual win).
+  const fromTitle = new Map(titles.map(parseTitle).filter(p => p.tournament && p.surface).map(p => [p.tournament, p.surface]));
+  for (const [t, sf] of fromTitle) await sql`INSERT INTO ps_tennis_surfaces (tournament, surface, source) VALUES (${t}, ${sf}, 'titel') ON CONFLICT (tournament) DO NOTHING`;
   const found = surfacesFromSofa(events, all.filter(t => known.get(t) !== 'manuell'));
   for (const f of found) await sql`INSERT INTO ps_tennis_surfaces (tournament, surface, source) VALUES (${f.tournament}, ${f.surface}, 'sofasport')
-    ON CONFLICT (tournament) DO UPDATE SET surface = EXCLUDED.surface, updated_at = now() WHERE ps_tennis_surfaces.source <> 'manuell'`;
-  return { found: found.length, fetched, open: upcoming.length };
+    ON CONFLICT (tournament) DO UPDATE SET surface = EXCLUDED.surface, source = 'sofasport', updated_at = now() WHERE ps_tennis_surfaces.source <> 'manuell'`;
+  // Same venue, other level or week ("W35 Heraklion" ↔ "M15 Heraklion", "Monastir 2" ↔ "Monastir 3"): take the surface
+  // when all known entries of that place agree (source 'ort', lowest rank — any other source or a manual pick wins).
+  const place = t => t.replace(/^[MW]\d+\s+/, '').replace(/\s+\d+$/, '');
+  const byPlace = new Map();
+  for (const r of await sql`SELECT tournament, surface FROM ps_tennis_surfaces WHERE source <> 'ort'`) (byPlace.get(place(r.tournament)) ?? byPlace.set(place(r.tournament), new Set()).get(place(r.tournament))).add(r.surface);
+  const open = await sql`SELECT DISTINCT m.tournament FROM ps_tennis_player_matches m LEFT JOIN ps_tennis_surfaces s USING (tournament) WHERE s.tournament IS NULL AND m.tournament IS NOT NULL`;
+  let derived = 0;
+  for (const { tournament: t } of open) {
+    const set = byPlace.get(place(t));
+    if (set?.size !== 1) continue;
+    await sql`INSERT INTO ps_tennis_surfaces (tournament, surface, source) VALUES (${t}, ${[...set][0]}, 'ort') ON CONFLICT (tournament) DO NOTHING`;
+    derived++;
+  }
+  return { found: found.length, fetched, open: upcoming.length, derived };
 }
 
 export async function rebuildPlayers() {
