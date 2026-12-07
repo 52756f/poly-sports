@@ -2,12 +2,13 @@
 // Read-only towards Polymarket. Worker job, every 30 min (slow: many pages).
 import { pm, sleep, listAll, EXCLUDED_CATEGORIES } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
+import { dataApiGuard } from '../lib/data-api.mjs';
 import { categorize } from '../lib/categorize.mjs';
 
 const num = v => (v === null || v === undefined || v === '' ? null : Number(v));
 const iso = v => { if (!v) return null; const d = new Date(/^\d+$/.test(String(v)) ? Number(v) : v); return isNaN(d) ? null : d; };
 
-export async function run() {
+async function runJob() {
   const rows = [];
   // Only the bot's deposit wallet (PROXY_WALLET = user's browser account, not relevant; user 2026-12-05).
   for (const w of [process.env.DEPOSIT_WALLET].filter(a => /^0x[0-9a-fA-F]{40}$/.test(a ?? ''))) {
@@ -36,3 +37,6 @@ export async function run() {
   });
   return `${closed.length} abgeschlossene Positionen`;
 }
+
+// Data-API 429 → shared short pause instead of a failed run (lib/data-api.mjs).
+export const run = (opts = {}) => dataApiGuard(opts.log ?? console.log, () => runJob(opts));

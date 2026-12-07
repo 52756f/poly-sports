@@ -6,7 +6,7 @@ import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategy
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { normTeam, teamsMatch } from '../lib/teams.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
-import { categoryFromText } from '../lib/polymarket.mjs';
+import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
@@ -232,4 +232,19 @@ test('players: shortened names merge into the one full profile', async () => {
   assert.equal(out.filter(r => r.player_key === 'ab cd ef').length, 2);
   assert.equal(out.find(r => r.slug === 's2' && r.player_key === 'z w').opponent, 'Ab Cd Ef');
   assert.equal(out.filter(r => r.player_key === 'q r').length, 1);   // never played the same tournament → stays apart
+});
+
+test('data api: retry delay uses Retry-After (capped), else grows per attempt', () => {
+  assert.equal(retryDelayMs({}, 0), 10_000);
+  assert.equal(retryDelayMs({}, 2), 30_000);
+  assert.equal(retryDelayMs({ retryAfter: 7 }, 0), 7_000);
+  assert.equal(retryDelayMs({ retryAfter: 900 }, 0), 120_000);
+  assert.equal(retryDelayMs({ retryAfter: 0 }, 1), 20_000);
+});
+
+test('data api: 429 is skipped while the streak is short, fails once it lasts too long', () => {
+  const now = Date.parse('2026-12-07T05:00:00Z');
+  assert.equal(rateLimitOutcome({ now, since: 0 }), 'skip');
+  assert.equal(rateLimitOutcome({ now, since: now - 10 * 60_000 }), 'skip');
+  assert.equal(rateLimitOutcome({ now, since: now - DATA_API_MAX_SKIP_MS - 1 }), 'fail');
 });

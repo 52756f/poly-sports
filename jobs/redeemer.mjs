@@ -4,11 +4,12 @@
 // Worker job: export run({ live, log }) → summary string. DRY = list only, no transaction.
 import { pm, listAll, sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
+import { dataApiGuard } from '../lib/data-api.mjs';
 import { tradingClient } from '../lib/trading.mjs';
 
 const MAX_PER_RUN = 20;
 
-export async function run({ live = false, log = console.log } = {}) {
+async function runJob({ live = false, log = console.log } = {}) {
   const wallet = process.env.DEPOSIT_WALLET;
   const rows = await listAll(() => pm.listPositions({ user: wallet, status: 'REDEEMABLE', pageSize: 100 }), { max: 500 });
   // Worth something = won (or cancelled at 50¢). Lost positions pay nothing; redeeming them only costs relayer quota.
@@ -47,3 +48,6 @@ export async function run({ live = false, log = console.log } = {}) {
   if (errors.length && !ok) throw new Error(`${summary}; ${errors.length} fehlgeschlagen — ${errors[0]}`);
   return errors.length ? `${summary}; ${errors.length} fehlgeschlagen (nächster Lauf versucht es erneut) — ${errors[0]}` : summary;
 }
+
+// Data-API 429 → shared short pause instead of a failed run (lib/data-api.mjs).
+export const run = (opts = {}) => dataApiGuard(opts.log ?? console.log, () => runJob(opts));

@@ -32,6 +32,7 @@ process.loadEnvFile(path.join(ROOT, '.env'));   // never .env.trading: this job 
 
 const { pm, sleep, listAll, categoryFromText, EXCLUDED_CATEGORIES } = await import('../lib/polymarket.mjs');
 const { sql, closeDb } = await import('../lib/db.mjs');
+const { dataApiGuard } = await import('../lib/data-api.mjs');
 
 const LOG_FILE = '/mnt/abf24/logs/vps-debian13/poly-sports-worker.log';
 let DRY = false;
@@ -170,7 +171,7 @@ async function main() {
   log('sync done');
 }
 
-export async function run({ live = true, log: logFn } = {}) {
+async function runJob({ live = true, log: logFn } = {}) {
   DRY = !live;
   if (logFn) log = logFn;
   for (const k of Object.keys(counts)) delete counts[k];
@@ -178,6 +179,9 @@ export async function run({ live = true, log: logFn } = {}) {
   return `${DRY ? 'Test: ' : ''}${counts.inserted ?? 0} neu, ${counts.updated ?? 0} korrigiert, ${counts.merged ?? 0} zusammengeführt, ` +
     `${counts.orphans ?? 0} ohne Position`;
 }
+
+// Data-API 429 → shared short pause instead of a failed run (lib/data-api.mjs).
+export const run = (opts = {}) => dataApiGuard(opts.log ?? log, () => runJob(opts));
 
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

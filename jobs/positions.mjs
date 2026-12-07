@@ -1,13 +1,14 @@
 // positions — pUSD balances and open positions of both wallets → ps_wallets, ps_positions.
-// Read-only towards Polymarket (public data). Worker job, every 3 min.
+// Read-only towards Polymarket (public data). Worker job, every 5 min.
 import { pm, sleep, listAll, pusdBalance, EXCLUDED_CATEGORIES } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
+import { dataApiGuard } from '../lib/data-api.mjs';
 import { categorize } from '../lib/categorize.mjs';
 
 const num = v => (v === null || v === undefined || v === '' ? null : Number(v));
 const iso = v => { if (!v) return null; const d = new Date(/^\d+$/.test(String(v)) ? Number(v) : v); return isNaN(d) ? null : d; };
 
-export async function run() {
+async function runJob() {
   // Only the bot's deposit wallet. PROXY_WALLET is the user's browser account — not relevant for the bots (user, 2026-12-05).
   const wallets = [['Deposit', process.env.DEPOSIT_WALLET]].filter(([, a]) => /^0x[0-9a-fA-F]{40}$/.test(a ?? ''));
   const balances = [];
@@ -39,3 +40,6 @@ export async function run() {
   const dep = balances.find(b => b.label === 'Deposit');
   return `${positions.length} offene Positionen, Deposit ${dep ? dep.pusd.toFixed(2) : '—'} pUSD`;
 }
+
+// Data-API 429 → shared short pause instead of a failed run (lib/data-api.mjs).
+export const run = (opts = {}) => dataApiGuard(opts.log ?? console.log, () => runJob(opts));
