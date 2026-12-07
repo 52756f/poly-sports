@@ -42,7 +42,8 @@
       <a href="#overview"  data-page="overview"  class="nav-item" title="Übersicht"><i data-lucide="layout-dashboard" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Übersicht</span></a>
       <div class="nav-section md:hidden lg:block">Trading</div>
       <div class="hidden md:block lg:hidden border-t border-line my-3"></div>
-      <a href="#tennis"    data-page="tennis"    class="nav-item" title="Tennis"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis</span></a>
+      <a href="#tennis-herren" data-page="tennis-herren" class="nav-item" title="Tennis Herren"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis Herren</span></a>
+      <a href="#tennis-damen"  data-page="tennis-damen"  class="nav-item" title="Tennis Damen"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis Damen</span></a>
       <a href="#football"  data-page="football"  class="nav-item" title="Fußball"><i data-lucide="goal" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Fußball</span></a>
       <a href="#scalper"   data-page="scalper"   class="nav-item" title="Wetter-Scalper"><i data-lucide="cloud-sun" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Wetter-Scalper</span></a>
       <a href="#politics"  data-page="politics"  class="nav-item hidden" title="Politik"><i data-lucide="landmark" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Politik</span></a>
@@ -96,10 +97,14 @@
         <div id="overview-signals"></div>
       </section>
 
-      <!-- Tennis -->
-      <section id="page-tennis" data-title="Tennis" class="page hidden space-y-6">
-        <div id="tennis-stats"></div>
-        <div id="tennis-table"></div>
+      <!-- Tennis, split by gender (user 2026-12-07); same strategies, server filters with ?gender=atp|wta -->
+      <section id="page-tennis-herren" data-title="Tennis Herren" class="page hidden space-y-6">
+        <div id="tennis-atp-stats"></div>
+        <div id="tennis-atp-table"></div>
+      </section>
+      <section id="page-tennis-damen" data-title="Tennis Damen" class="page hidden space-y-6">
+        <div id="tennis-wta-stats"></div>
+        <div id="tennis-wta-table"></div>
       </section>
 
       <!-- Ranglisten: manual ranks for players missing in the ATP/WTA PDFs (60 days valid) -->

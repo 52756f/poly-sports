@@ -1,11 +1,11 @@
 // Checks that the 30-s auto refresh patches the page instead of rebuilding it (browser_hub).
-// Usage: node dashboard/test/hub-refresh.mjs [page=tennis]
+// Usage: node dashboard/test/hub-refresh.mjs [page=tennis-herren]
 import { createRequire } from 'node:module';
 const { chromium } = createRequire('/mnt/abf24/crons-deps/node_modules/')('playwright-core');
 process.loadEnvFile(new URL('../../.env', import.meta.url).pathname);
 const HUB = process.env.BROWSERHUB_URL, KEY = process.env.BROWSERHUB_KEY;
 const B = 'https://vpsone.abf24.net/dashboard/';
-const pg = process.argv[2] || 'tennis';
+const pg = process.argv[2] || 'tennis-herren';
 const r = await fetch(`${HUB}/sessions`, { method: 'POST', headers: { Authorization: `Bearer ${KEY}` }, signal: AbortSignal.timeout(20000) });
 if (!r.ok) { console.error('session failed: HTTP', r.status); process.exit(1); }
 const { sessionId, wsEndpoint } = await r.json();

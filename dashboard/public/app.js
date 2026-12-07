@@ -291,16 +291,9 @@ const pages = {
     });
   },
 
-  async tennis() {
-    $('#tennis-table').html ||= tableSkeleton();
-    await renderSignalStats('tennis');
-    const { signals } = await api('api/signals?sport=tennis');
-    dataTable('tennis-table', {
-      title: 'Tennis-Spiele und Signale', rows: unresolved(signals), columns: signalColumns('tennis'), filters: decisionFilter, defaultSort: 'start',
-      rowClass: r => started(r) ? 'opacity-50' : '',
-      empty: ['target', 'Keine Tennis-Spiele', 'In den nächsten 36 Stunden gibt es keine passenden Einzel. Gestartete Spiele werden grau angezeigt.'],
-    });
-  },
+  // Tennis split into Herren / Damen (user 2026-12-07): same strategies and layout, filtered by gender on the server.
+  'tennis-herren': () => tennisPage('atp', 'Herren'),
+  'tennis-damen': () => tennisPage('wta', 'Damen'),
 
   // Manual ranks (user 2026-12-06): players of upcoming matches without a rank in the ATP/WTA PDFs; entries count 60 days.
   async rankings() {
@@ -703,10 +696,23 @@ function facetsCard(st) {
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 p-4 md:p-6">${st.facets.map(table).join('')}</div></div>`;
 }
 
-async function renderSignalStats(sport) {
-  const st = await api(`api/signals/stats?sport=${sport}`);
+async function tennisPage(gender, label) {
+  const id = `tennis-${gender}`;
+  $(`#${id}-table`).html ||= tableSkeleton();
+  await renderSignalStats('tennis', { gender, id });
+  const { signals } = await api(`api/signals?sport=tennis&gender=${gender}`);
+  dataTable(`${id}-table`, {
+    title: `Tennis ${label}: Spiele und Signale`, rows: unresolved(signals), columns: signalColumns('tennis'), filters: decisionFilter, defaultSort: 'start',
+    rowClass: r => started(r) ? 'opacity-50' : '',
+    empty: ['target', `Keine Tennis-Spiele (${label})`, 'In den nächsten 36 Stunden gibt es keine passenden Einzel. Gestartete Spiele werden grau angezeigt.'],
+  });
+}
+
+// id = element prefix (#<id>-stats, -pnl-chart, -decided); defaults to the sport.
+async function renderSignalStats(sport, { gender = null, id = sport } = {}) {
+  const st = await api(`api/signals/stats?sport=${sport}${gender ? `&gender=${gender}` : ''}`);
   const head = ['Strategie', 'Signale', 'Entschieden', 'Trefferquote', 'Ø Preis', `Papier-Gewinn (${st.shares} Shares)`, 'Rendite'];
-  $(`#${sport}-stats`).html = `<div class="card overflow-hidden">
+  $(`#${id}-stats`).html = `<div class="card overflow-hidden">
     <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
       <h2 class="font-semibold">Auswertung im Papiermodus</h2>
       <span class="text-xs text-muted">Jedes Kaufsignal so gerechnet, als wären ${st.shares} Shares zum Signalpreis gekauft worden. Trefferquote über dem Ø Preis = Gewinn.</span>
@@ -732,11 +738,11 @@ async function renderSignalStats(sport) {
         <span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(--chart-1)"></span> alle</span>
         ${st.lines.map((l, i) => `<span><span class="inline-block w-3 h-0.5 align-middle" style="background:var(${lineColor(i, l.key)})"></span> ${esc(l.label)}</span>`).join('')}
       </div>
-      <div id="${sport}-pnl-chart" class="mt-4 h-64"></div>
+      <div id="${id}-pnl-chart" class="mt-4 h-64"></div>
     </div>
-    <div id="${sport}-decided" class="mt-4 md:mt-6"></div>`;
+    <div id="${id}-decided" class="mt-4 md:mt-6"></div>`;
   const tl = st.timeline;
-  renderChart(`${sport}-pnl-chart`, tl.length ? () => ({
+  renderChart(`${id}-pnl-chart`, tl.length ? () => ({
     type: 'line',
     data: { labels: tl.map(x => fmt.dt(x.t)), datasets: [
       { label: 'alle', data: tl.map(x => x.all), borderColor: cssVar('--chart-1'), tension: 0.2, pointRadius: tl.length > 40 ? 0 : 2 },
@@ -745,7 +751,7 @@ async function renderSignalStats(sport) {
     options: { plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), callbacks: { label: c => `${c.dataset.label}: ${fmt.signedUsd(c.parsed.y)}` } } } },
   }) : null, ['line-chart', 'Noch nichts entschieden', 'Sobald die ersten Kaufsignale entschieden sind, erscheint hier der Verlauf.']);
   const res = r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren') : badge('badge-neutral', 'abgesagt');
-  dataTable(`${sport}-decided`, {
+  dataTable(`${id}-decided`, {
     title: 'Entschiedene Kaufsignale', rows: st.decided, defaultSort: 'start', defaultDir: -1,
     columns: [
       { key: 'start', label: 'Start', render: r => fmt.dt(r.start), sortValue: r => r.start },
@@ -1045,6 +1051,7 @@ async function load(page = currentPage) {
 
 function route() {
   let page = location.hash.slice(1) || 'overview';
+  if (page === 'tennis') page = 'tennis-herren';   // old link (single Tennis tab until 2026-12-07)
   if (!pages[page] || (page === 'politics' && !config.politicsActive)) page = 'overview';
   currentPage = page;
   $$('.page').forEach(p => p.classList.toggle('hidden', p.id !== `page-${page}`));

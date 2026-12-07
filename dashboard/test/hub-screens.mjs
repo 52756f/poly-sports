@@ -20,7 +20,7 @@ try {
     await p.fill('#login-pw', process.env.DASHBOARD_PASSWORD);
     await p.click('#login-form button');
     await p.waitForSelector('#app:not(.hidden)', { timeout: 15000 });
-    for (const pg of name === 'desk' ? ['overview', 'tennis', 'football', 'rankings', 'scalper', 'positions', 'politics', 'history', 'jobs', 'status'] : ['overview', 'history']) {
+    for (const pg of name === 'desk' ? ['overview', 'tennis-herren', 'tennis-damen', 'football', 'rankings', 'scalper', 'positions', 'politics', 'history', 'jobs', 'status'] : ['overview', 'history']) {
       await p.goto(`${B}#${pg}`); await p.waitForTimeout(1500);
       await p.screenshot({ path: `${out}/hub-${name}-${pg}.png` });
     }

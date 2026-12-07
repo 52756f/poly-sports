@@ -206,6 +206,10 @@ async function lastRequest(job) {
 // Women's football leagues: league name with "Frauen" or a Polymarket women's code (list: WOMEN_LEAGUES in jobs/football-scan.mjs).
 const WOMEN = /Frauen|^(WWCQUEFA|WEUQ|WEUC|UWEC|UWCL|WSL2?|NWSL|FIFAW|U20WWC|ASEANW)$/i;
 
+// Tennis tabs Herren / Damen (user 2026-12-07: "2 Tabs Damen Herren getrennt mit den gleichen Strategien"):
+// ?gender=atp|wta, decided per match like the strategies (tourOf: atp-/wta- slug, ITF title M… / W…).
+const genderParam = url => { const g = url.searchParams.get('gender'); return g === 'atp' || g === 'wta' ? g : null; };
+
 async function signalRows(tail) {
   const rows = await db`SELECT * FROM ps_signals ${tail}`;
   return rows.map(r => ({
@@ -349,9 +353,10 @@ const api = {
   // Paper-mode evaluation: every BUY signal as if 5 shares were bought at pm_price.
   'GET /api/signals/stats': async (req, url) => {
     const sport = url.searchParams.get('sport') || 'tennis';
-    const rows = await db`SELECT strategy, tier, pm_price, result, resolved_at, start_time, match, pick, favourite, rank_a, rank_b, spread,
+    const gender = sport === 'tennis' ? genderParam(url) : null;
+    const rows = (await db`SELECT strategy, tier, pm_price, result, resolved_at, start_time, match, pick, favourite, rank_a, rank_b, spread,
         decided_at, first_seen FROM ps_signals
-      WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
+      WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`).filter(r => !gender || tourOf(r.tier, r.match) === gender);
     const tiers = sport === 'tennis' ? ['atp', 'wta', 'itf']
       : Object.entries(rows.reduce((a, r) => (a[r.tier] = (a[r.tier] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
     const SH = 5;
@@ -399,10 +404,12 @@ const api = {
 
   'GET /api/signals': async (req, url) => {
     const sport = url.searchParams.get('sport');
+    const gender = sport === 'tennis' ? genderParam(url) : null;
     // Upcoming and the last 2 days (to see how decided matches went).
-    return { signals: await signalRows(sport
+    const signals = await signalRows(sport
       ? db`WHERE sport = ${sport} AND start_time > now() - interval '2 days' ORDER BY start_time`
-      : db`WHERE start_time > now() - interval '2 days' ORDER BY start_time`) };
+      : db`WHERE start_time > now() - interval '2 days' ORDER BY start_time`);
+    return { signals: gender ? signals.filter(r => tourOf(r.tier, r.match) === gender) : signals };
   },
 
   // ScalperV2 (weather scalper, /root/scalperv2) — read-only from its sv2_* tables.
