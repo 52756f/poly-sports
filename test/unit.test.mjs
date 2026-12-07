@@ -2,7 +2,7 @@
 // Run: node --test test/        (also part of /check)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES, DECIDE_WITHIN_H } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES, DECIDE_WITHIN_H, placeOf, localWeekday } from '../lib/tennis-strategies.mjs';
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { normTeam, teamsMatch } from '../lib/teams.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
@@ -10,7 +10,7 @@ import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS 
 import { buildMessage } from '../lib/mail.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
-const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, ...c });
+const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, ...c });
 
 test('tennis: main tour is detected, Challenger / WTA 125 / ITF are not', () => {
   for (const t of ['US Open: Sinner vs Alcaraz', 'Rolex Paris Masters: A vs B', 'Swiss Indoors Basel: A vs B',
@@ -247,4 +247,26 @@ test('data api: 429 is skipped while the streak is short, fails once it lasts to
   assert.equal(rateLimitOutcome({ now, since: 0 }), 'skip');
   assert.equal(rateLimitOutcome({ now, since: now - 10 * 60_000 }), 'skip');
   assert.equal(rateLimitOutcome({ now, since: now - DATA_API_MAX_SKIP_MS - 1 }), 'fail');
+});
+
+test('tennis S: ITF favourite 0.50–0.90 only on local Sunday / Monday', () => {
+  assert.equal(ok('S', { tier: 'itf', ask: 0.50, localDow: 'Sun' }), true);
+  assert.equal(ok('S', { tier: 'itf', ask: 0.90, localDow: 'Mon' }), true);
+  assert.equal(ok('S', { tier: 'itf', ask: 0.91, localDow: 'Sun' }), false, 'upper limit 0.90 (user)');
+  assert.equal(ok('S', { tier: 'itf', ask: 0.49, localDow: 'Sun' }), false);
+  assert.equal(ok('S', { tier: 'itf', ask: 0.70, localDow: 'Tue' }), false);
+  assert.equal(ok('S', { tier: 'itf', ask: 0.70, localDow: null }), false, 'no timezone → no S');
+  assert.equal(ok('S', { tier: 'atp', ask: 0.70, localDow: 'Sun' }), false, 'Challenger / WTA 125 not');
+});
+
+test('tennis: tournament place and local weekday', () => {
+  assert.equal(placeOf('M15 Monastir'), 'Monastir');
+  assert.equal(placeOf('W35 Heraklion'), 'Heraklion');
+  assert.equal(placeOf('Bogota 2'), 'Bogota');
+  assert.equal(placeOf('Champaign, IL'), 'Champaign, IL');
+  const t = Date.parse('2026-12-06T23:30:00Z');           // Sunday 23:30 UTC
+  assert.equal(localWeekday('Europe/Paris', t), 'Mon');    // already Monday in Paris
+  assert.equal(localWeekday('America/Santiago', t), 'Sun');
+  assert.equal(localWeekday('Asia/Shanghai', Date.parse('2026-12-06T20:00:00Z')), 'Mon');
+  assert.equal(localWeekday(null, t), null);
 });

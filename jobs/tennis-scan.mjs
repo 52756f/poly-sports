@@ -10,7 +10,9 @@
 import { sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
 import { rankIndex, nameKey } from '../lib/names.mjs';
-import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS, DECIDE_WITHIN_H } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS, DECIDE_WITHIN_H, placeOf, localWeekday } from '../lib/tennis-strategies.mjs';
+import { tournamentOf } from '../lib/tennis-players.mjs';
+import { timezoneMap, fillTimezones } from '../lib/tournament-tz.mjs';
 
 export const CONFIG = {
   minLeadMin: 30,          // never decide later than this before the start
@@ -76,6 +78,23 @@ export async function run({ live = false, log = console.log } = {}) {
 
   const events = await fetchEvents();
   const active = TENNIS_STRATEGIES.filter(x => !x.retired);
+  // Local weekday for strategy S: timezone of the tournament place; new places are looked up now (geocoding, few calls).
+  const startOf = e => { const m = (e.markets ?? []).find(x => x.sportsMarketType === 'moneyline');
+    return Date.parse(String(m?.gameStartTime || e.startTime || '').replace(' ', 'T').replace(/\+00$/, 'Z')); };
+  let tzOf = await timezoneMap();
+  const missing = new Map();
+  for (const e of events) {
+    const tier = tierOf(e.slug); if (tier !== 'itf') continue;
+    const place = placeOf(tournamentOf(e.title)), st = startOf(e);
+    if (place && !tzOf.has(place) && st) (missing.get(place) ?? missing.set(place, []).get(place)).push(new Date(st));
+  }
+  if (missing.size) {
+    try {
+      const r = await fillTimezones({ only: missing });
+      log(`Zeitzonen: ${missing.size} neue Orte, ${r.saved} gespeichert${r.unsure.length ? `, unsicher: ${r.unsure.join('; ')}` : ''}`);
+      tzOf = await timezoneMap();
+    } catch (err) { log(`Zeitzonen-Suche fehlgeschlagen (S kauft dort nicht): ${err.message}`); }
+  }
   const stats = { matches: 0, buys: 0, by: Object.fromEntries(active.map(x => [x.key, 0])), noRank: 0, books: 0, waiting: 0, tour: 0 };
   for (const e of events) {
     const tier = tierOf(e.slug);
@@ -117,7 +136,8 @@ export async function run({ live = false, log = console.log } = {}) {
     // strategy F needs the ranking-model probability of the favourite to beat its ask by ≥ bMinEdge.
     const fs = sides[fav], dog = sides[1 - fav];
     const level = itfLevel(tier, e.title);
-    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank });
+    const localDow = localWeekday(tzOf.get(placeOf(tournamentOf(e.title))), start);
+    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank, localDow });
     const favOk = ask => ask === null ? [] : active.filter(x => x.ok && x.ok(ctx(ask))).map(x => x.key);
     const probs = exp => { if (!sides[0].rank || !sides[1].rank) return null;
       const [a, b] = [sides[0].rank ** exp, sides[1].rank ** exp]; return [b / (a + b), a / (a + b)]; };
