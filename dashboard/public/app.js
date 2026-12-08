@@ -952,7 +952,13 @@ function rankBlock(p, d) {
        <select class="input py-1" data-prank-scale><option value="itf">ITF</option><option value="atp_wta">ATP/WTA</option><option value="junior">Junior</option></select>
        <button class="btn py-1" data-prank-save="${tour}"><i data-lucide="check" class="w-4 h-4"></i>Rang speichern</button>
        <span class="text-xs text-muted">0 = kein Ranking · gilt 60 Tage · wird auch vom Scanner genutzt</span></span>`;
-  return `<div class="text-sm space-y-1"><div class="text-muted">Ranking</div><div class="flex flex-wrap items-center gap-3">${cur}${form}</div></div>`;
+  // ITF acceptance lists (job itf-entries): WTN and all ranks as of the entry deadline.
+  const x = d?.itf;
+  const itfLine = x ? `<div class="text-xs text-muted">ITF-Zulassungslisten: <span class="text-ink">WTN ${x.wtn ? nf(2).format(x.wtn) : '—'}</span>
+    · ITF ${x.itf_rank ? '#' + x.itf_rank : '—'} · ${tour === 'atp' ? 'ATP' : tour === 'wta' ? 'WTA' : 'ATP/WTA'} ${x.wta_atp_rank ? '#' + x.wta_atp_rank : '—'}${x.junior_rank ? ` · Junior #${x.junior_rank}` : ''}
+    ${x.birth_year ? ` · Jg. ${x.birth_year}` : ''}${x.nation ? ` · ${esc(x.nation)}` : ''}${x.entered?.length ? `<br>gemeldet: ${x.entered.map(esc).join(', ')}` : ''}
+    <br><span>WTN: 40 = Einsteiger … 1 = Weltspitze (niedriger = stärker); Stand Meldeschluss</span></div>` : '';
+  return `<div class="text-sm space-y-1"><div class="text-muted">Ranking</div><div class="flex flex-wrap items-center gap-3">${cur}${form}</div>${itfLine}</div>`;
 }
 async function savePlayerRank(tour) {
   const inp = $('#player-body [data-prank]'), rank = Number(inp?.value);

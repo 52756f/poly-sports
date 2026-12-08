@@ -565,7 +565,15 @@ const api = {
       return Object.values(g).sort((a, b) => b.n - a.n);
     };
     if (p) p.withdrawals = matches.filter(m => m.wo === 'gave').length;     // live (the job recounts every 3 h)
+    // ITF acceptance lists (job itf-entries): newest value of each field, plus the ITF tournaments the player is entered in.
+    const nw = col => db`(array_agg(e.${db(col)} ORDER BY t.start_date DESC, e.fetched_at DESC) FILTER (WHERE e.${db(col)} IS NOT NULL))[1]`;
+    const [itf] = await db`SELECT count(*)::int AS n, ${nw('wtn')} AS wtn, ${nw('itf_rank')} AS itf_rank, ${nw('wta_atp_rank')} AS wta_atp_rank,
+        ${nw('junior_rank')} AS junior_rank, ${nw('nation')} AS nation, ${nw('birth_year')} AS birth_year,
+        array_agg(DISTINCT t.name || ' (' || to_char(t.start_date, 'DD.MM.') || ')') FILTER (WHERE t.end_date >= current_date AND e.classification IS DISTINCT FROM 'W') AS entered
+      FROM ps_itf_entries e JOIN ps_itf_tournaments t USING (tournament_key)
+      WHERE e.name_key = ${key} AND t.start_date > current_date - 60`;
     return {
+      itf: itf?.n ? { ...itf, wtn: N(itf.wtn) } : null,
       key, name, by_surface: split(m => m.surface), by_level: split(m => m.level),
       stats: p ? { ...p, exp_wins: N(p.exp_wins), first_match: isoOrNull(p.first_match), last_match: isoOrNull(p.last_match), updated_at: isoOrNull(p.updated_at) } : null,
       info: info ? { ...info, updated_at: isoOrNull(info.updated_at) } : null,

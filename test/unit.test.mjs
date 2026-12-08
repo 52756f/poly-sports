@@ -9,6 +9,7 @@ import { isLLeague } from '../lib/football-strategies.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
 import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
+import { parseAcceptanceList, pickScale } from '../lib/itf.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
 const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, ...c });
@@ -277,4 +278,32 @@ test('tennis: tournament place and local weekday', () => {
   assert.equal(localWeekday('America/Santiago', t), 'Sun');
   assert.equal(localWeekday('Asia/Shanghai', Date.parse('2026-12-06T20:00:00Z')), 'Mon');
   assert.equal(localWeekday(null, t), null);
+});
+
+test('itf: acceptance list parsing (world.tennis GetAcceptanceList shape)', () => {
+  const p = (id, given, family, x = {}) => ({ playerId: id, givenName: given, familyName: family, nationalityCode: 'LUX', birthYear: 2008,
+    worldRating: '', itfWorldTennisRanking: '', atpWtaRank: '', juniorRanking: '', hiddenPlayer: false, ...x });
+  const json = [{ entryClassifications: [
+    { entryClassificationCode: 'W', entries: [{ players: [p(1, 'Onalee', 'Wagner', { worldRating: '16.95', itfWorldTennisRanking: '163' })] }] },
+    { entryClassificationCode: 'MDA', entries: [
+      { players: [p(1, 'Onalee', 'Wagner', { worldRating: '16.95', itfWorldTennisRanking: '163' })] },
+      { players: [p(2, 'Demi', 'Tran', { worldRating: '14.85', atpWtaRank: '621', itfWorldTennisRanking: '1761' })] },
+      { players: [p(3, 'Hidden', 'Player', { hiddenPlayer: true })] },
+      { players: [] }, { isAvailableSlot: true }] },
+  ] }];
+  const rows = parseAcceptanceList(json, 'wta');
+  assert.equal(rows.length, 2);
+  const w = rows.find(r => r.player_id === 1);
+  assert.equal(w.classification, 'MDA');                         // main draw beats withdrawn
+  assert.deepEqual([w.wtn, w.itf_rank, w.wta_atp_rank, w.junior_rank, w.name_key, w.tour], [16.95, 163, null, null, 'onalee wagner', 'wta']);
+  const t = rows.find(r => r.player_id === 2);
+  assert.deepEqual([t.wtn, t.itf_rank, t.wta_atp_rank], [14.85, 1761, 621]);
+});
+
+test('itf: both players on one rank scale', () => {
+  const r = (a, b) => pickScale([a, b]).map(x => `${x.scale}:${x.rank}`).join(' ');
+  assert.equal(r({ atp_wta: 500, itf: 900 }, { atp_wta: 700, itf: 100 }), 'atp_wta:500 atp_wta:700');   // WTA/ATP first
+  assert.equal(r({ atp_wta: null, itf: 163 }, { atp_wta: 621, itf: 1761 }), 'itf:163 itf:1761');          // Wagner vs Tran
+  assert.equal(r({ atp_wta: null, itf: 163 }, { atp_wta: 621, itf: null }), 'itf:163 atp_wta:621');       // not comparable → scan drops both
+  assert.equal(r({ atp_wta: null, itf: null }, { atp_wta: 300, itf: null }), 'null:null atp_wta:300');
 });

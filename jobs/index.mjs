@@ -54,6 +54,12 @@ export const JOBS = [
     load: () => import('./tennis-players.mjs'),
   },
   {
+    name: 'itf-entries',
+    description: 'ITF-Zulassungslisten (diese + nächste Woche, Damen + Herren) von world.tennis über browser_hub: WTN, ITF-/WTA-/ATP-Rang je Spieler → Ränge für tennis-scan',
+    every: 12 * 60 * 60, live: true, then: [], timeoutSec: 20 * 60,
+    load: () => import('./itf-entries.mjs'),
+  },
+  {
     name: 'football-odds',
     description: 'Fußball-Spielpläne und 1X2-Quoten (Pinnacle, Betfair, Bet365) von TheStatsAPI holen – nur Spiele in 12 h, eine Quote pro Spiel, festes Budget',
     every: 60 * 60, live: true, then: ['football-scan'], timeoutSec: 15 * 60,
