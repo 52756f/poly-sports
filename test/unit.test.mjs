@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES, DECIDE_WITHIN_H, placeOf, localWeekday } from '../lib/tennis-strategies.mjs';
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { normTeam, teamsMatch } from '../lib/teams.mjs';
+import { isLLeague } from '../lib/football-strategies.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
 import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
@@ -94,6 +95,13 @@ test('names: rankIndex exact, middle-name fallback, ambiguity → null', () => {
   assert.equal(idx('Igor Ribeiro Marcondes'), 640);          // longer name contains entry
   assert.equal(idx('Juan Garcia'), null);                    // two hits → no guess
   assert.equal(idx('Haita'), null);                          // single part never matches loosely
+});
+
+test('football: strategy L leagues', () => {
+  for (const s of ['tur-gal-fen-2026-12-08', 'por-ben-por-2026-12-08', 'den-fck-bif-2026-12-08', 'el1-bir-wig-2026-12-08', 'chi-shp-bjg-2026-12-08', 'sea-int-mil-2026-12-08'])
+    assert.equal(isLLeague(s), true, s);
+  for (const s of ['tur2-ank-boz-2026-12-08', 'pt2-tor-mar-2026-12-08', 'epl-ars-che-2026-12-08', 'serc-a-b-2026-12-08', 'chi1-col-uch-2026-12-08', '', null])
+    assert.equal(isLLeague(s), false, String(s));
 });
 
 test('football: team matching', () => {

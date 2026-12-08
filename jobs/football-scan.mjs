@@ -2,11 +2,14 @@
 // Strategy A (market favourite): team with the highest price, ask 0.50–0.80 (past real trades: 0.50–0.70 band hit 72 % at Ø 0.58).
 // Strategy B (bookmaker edge): vig-free probability from Pinnacle (else Betfair exchange, else average; ps_football_fixtures,
 //   filled by football-odds) minus Polymarket ask ≥ 0.02 (paper mode; was 0.04 until 2026-12-05), favourite only.
+// Strategy L (user 2026-12-07, paper): A, but only in leagues where favourites beat the Pinnacle closing fair price since 2015
+//   (leagues: lib/football-strategies.mjs). Tag added to A ("A+L", "A+B+L").
 // Hard rules (poly-hub-v1): never the draw, never the underdog, pre-game only (≥ 30 min), spread ≤ 0.03, ≥ 5 shares at the ask,
 // one decision per match. Paper mode only (dry_run = true): no ordering code here.
 import { sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
 import { teamScore, MATCH_MIN } from '../lib/teams.mjs';
+import { isLLeague } from '../lib/football-strategies.mjs';
 
 export const CONFIG = {
   minLeadMin: 30, horizonH: 12,   // user rule: only matches within 12 h
@@ -50,7 +53,7 @@ const LEAGUE_NAMES = {
   sea: 'Serie A', itb: 'Serie B', fl1: 'Ligue 1', fr2: 'Ligue 2', cdf: 'Coupe de France', ere: 'Eredivisie', ned: 'Eredivisie', ned2: 'Eerste Divisie',
   por: 'Primeira Liga', bel: 'Pro League', bel2: 'Challenger Pro', aus: 'Bundesliga AT', sui: 'Super League CH', sco: 'Premiership', tur: 'Süper Lig',
   gre: 'Super League GR', pol: 'Ekstraklasa', cze: 'Czech Liga', czechia: 'Czech Liga', den: 'Superliga DK', nor: 'Eliteserien', swe: 'Allsvenskan',
-  ukr1: 'Premier Liga UA', rus: 'Premier Liga RU', spl: 'Saudi Pro League', jap: 'J1 League', ja2: 'J2 League', kor: 'K League 1', chn: 'Super League CN',
+  ukr1: 'Premier Liga UA', rus: 'Premier Liga RU', spl: 'Saudi Pro League', jap: 'J1 League', ja2: 'J2 League', kor: 'K League 1', chn: 'Super League CN', chi: 'Super League CN', chi1: 'Primera División CL',
   ind: 'Indian Super League', isp: 'Indian Super League', aus1: 'A-League', mls: 'MLS', lmx: 'Liga MX', bra: 'Brasileirão', bra2: 'Série B', arg: 'Liga Argentina',
   ucl: 'Champions League', uel: 'Europa League', uecl: 'Conference League', aut: 'Bundesliga AT', itsb: 'Serie B', pt2: 'Liga Portugal 2',
   wsl: 'WSL (Frauen)', nwsl: 'NWSL (Frauen)', uwcl: 'Champions League Frauen', wwcquefa: 'WM-Quali UEFA (Frauen)',
@@ -83,7 +86,7 @@ export async function run({ live = false, log = console.log } = {}) {
   const sim = (a, b) => teamScore(a, b, aliases);
 
   const events = await fetchEvents(C);
-  const stats = { matches: 0, buyA: 0, buyB: 0, buyAB: 0, matched: 0, withOdds: 0 };
+  const stats = { matches: 0, buyA: 0, buyB: 0, buyAB: 0, buyL: 0, matched: 0, withOdds: 0 };
   for (const e of events) {
     const ml = (e.markets ?? []).filter(m => m.sportsMarketType === 'moneyline');
     if (ml.length !== 3 || ml.some(m => m.closed || !m.acceptingOrders)) continue;
@@ -162,6 +165,7 @@ export async function run({ live = false, log = console.log } = {}) {
         decision = 'BUY';
         strategy = aOk && bOk ? 'A+B' : aOk ? 'A' : 'B';
         reason = strategy === 'A' ? 'Favorit im Preisband' : `Buchmacher (${fairSrc})${strategy === 'A+B' ? ' + Favorit' : ''}`;
+        if (aOk && isLLeague(e.slug)) { strategy += '+L'; reason += ' · L-Liga'; }
       }
       if (decision === 'SKIP') strategy = null;
     }
@@ -177,7 +181,11 @@ export async function run({ live = false, log = console.log } = {}) {
       spread: p.ask !== null && p.bid !== null ? r3(p.ask - p.bid) : null, depth: p.depth ?? null,
       edge: fair && p.ask !== null ? r3(fair[pick] - p.ask) : null, strategy, decision, reason, mode: 'DRY', dry_run: true,
     };
-    if (decision === 'BUY') stats[strategy === 'A+B' ? 'buyAB' : strategy === 'A' ? 'buyA' : 'buyB']++;
+    if (decision === 'BUY') {
+      const base = strategy.replace('+L', '');
+      stats[base === 'A+B' ? 'buyAB' : base === 'A' ? 'buyA' : 'buyB']++;
+      if (strategy.endsWith('+L')) stats.buyL++;
+    }
 
     // One row per match (keyed by event slug via the condition of the picked team market); BUY entry stays fixed.
     const [old] = await sql`SELECT id, condition_id, decision FROM ps_signals WHERE sport = 'football' AND event_slug = ${e.slug}`;
@@ -191,6 +199,6 @@ export async function run({ live = false, log = console.log } = {}) {
     }
   }
   const buys = stats.buyA + stats.buyB + stats.buyAB;
-  return `Test: ${stats.matches} Spiele geprüft, ${buys} Kaufsignale (A ${stats.buyA}, B ${stats.buyB}, A+B ${stats.buyAB}), ` +
+  return `Test: ${stats.matches} Spiele geprüft, ${buys} Kaufsignale (A ${stats.buyA}, B ${stats.buyB}, A+B ${stats.buyAB}; davon L ${stats.buyL}), ` +
     `${stats.matched} mit Quoten-Spiel, ${stats.withOdds} mit aktueller Quote`;
 }
