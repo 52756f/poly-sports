@@ -80,6 +80,8 @@ test('tennis: G only on M15/M25/W15 favourites 0.50–0.60 / 0.70–0.80; B reti
     ['M15', 0.65, false], ['M15', 0.49, false], ['M25', 0.81, false], ['W35', 0.55, false], ['W50', 0.75, false], [null, 0.55, false]])
     assert.equal(ok('G', { tier: level ? 'itf' : 'atp', level, ask }), want, `${level} ${ask}`);
   assert.equal(S.B.retired, true);
+  assert.equal(S.E.retired, true);                                    // retired 2026-12-09
+  assert.equal(TENNIS_STRATEGIES.filter(x => !x.retired).some(x => x.key === 'E'), false);
   assert.equal(TENNIS_STRATEGIES.filter(x => !x.retired).some(x => x.key === 'B'), false);
   assert.equal(DECIDE_WITHIN_H, 8);
 });
