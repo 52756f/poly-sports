@@ -60,6 +60,12 @@ export const JOBS = [
     load: () => import('./itf-entries.mjs'),
   },
   {
+    name: 'itf-draws',
+    description: 'ITF-Auslosungen (Quali + Hauptfeld, Einzel) und Spielplan der laufenden Turniere von world.tennis über browser_hub → echte Runde je ITF-Spiel',
+    every: 3 * 60 * 60, live: true, then: [], timeoutSec: 30 * 60,
+    load: () => import('./itf-draws.mjs'),
+  },
+  {
     name: 'football-odds',
     description: 'Fußball-Spielpläne und 1X2-Quoten (Pinnacle, Betfair, Bet365) von TheStatsAPI holen – nur Spiele in 12 h, eine Quote pro Spiel, festes Budget',
     every: 60 * 60, live: true, then: ['football-scan'], timeoutSec: 15 * 60,

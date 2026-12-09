@@ -142,9 +142,38 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
   - **tennis-scan uses them (paper):** rank candidates per scale — ATP/WTA: PDF → manual → ITF list; ITF: manual → ITF list — and `pickScale` puts both players on one scale (ATP/WTA if both have one, else ITF if both have one; else unchanged: different scales → no model). Before: one WTA (PDF) vs one ITF (manual) rank = no model, e.g. Wagner ITF 162 vs Tran WTA 571; now ITF 162 vs ITF 1764. Effect on the first run: matches without usable ranks 66 → 30; women's open matches with model 48 % → 65 %, men 83 %. E and F (rank strategies) fire more often from 2026-12-08 on. Summary shows "N mit Rang aus ITF-Liste". Caveat seen at once: ranks ≠ strength for juniors new on the tour (Wagner ITF 162 = model 70 %, market 0.07; her WTN 16.66 is weaker than Tran's 14.38).
   - Dashboard player panel (Steckbrief → Ranking): line "ITF-Zulassungslisten: WTN · ITF # · WTA/ATP # · Junior · Jg. · Nation · gemeldet: …" (`itf` in `GET /api/player`). WTN is display only, no strategy uses it.
   - WTN via Gemini was tested first: flash-lite does not search / returns stale values, 3.8-flash finds the profile value — not needed now.
+- **ITF draws: the real round (job `itf-draws`, 2026-12-09, user: "wir brauchen gesicherte Turnierdaten"):**
+  - Why: the inferred round in `tools/tennis-rounds.mjs` was wrong. W15 Antalya has a 3-round quali Sun–Tue, so all six Tuesday-morning paper buys (Q3, all won) counted as main draw.
+  - Source: world.tennis JSON API in the same browser_hub page as itf-entries (`lib/itf.mjs`):
+    - `GetEventFilters` gives the internal tournament id, the tourType and which singles draws exist.
+    - `GetDrawsheet` (eventClassificationCode Q / M, matchTypeCode S) gives every round with players (ITF id, entry status DA/Q/WC/LL, seed), winner, status (PC/TP/IP/NP; RET/WO/BYE) and sets.
+    - `GetOrderOfPlayDays` + `GetOrderOfPlay` give the venue's daily plan (court, "Starting at 9:30" / "Followed By" / "Not Before …", match number), covering all events of the venue.
+  - Code:
+    - pure parsers in `lib/itf.mjs`: `singlesDraws`, `roundLabel` (Q1…Qn; main draw counted from the end: F, SF, QF, else R1, R2 …), `scoreText`, `parseDrawsheet`, `parseOrderOfPlay`, `drawMatcher` (unit-tested)
+    - fetch and save in `lib/itf-draws.mjs`
+    - tables: migration 024 → `ps_itf_draw_matches` (one row per singles match, PK = ITF match id) and new columns on `ps_itf_tournaments` (`itf_tournament_id`, `tour_type`, `draws`, `draws_fetched_at`, `draws_done`)
+  - Job `itf-draws`:
+    - every 3 h, live, data only
+    - covers tournaments starting between today −8 and +3 that are not `draws_done`: both draws plus the order of play from yesterday to tomorrow
+    - a tournament is `draws_done` once its main-draw final is decided, it is cancelled, or it ended more than 3 days ago
+    - quali draws are published before the main draw, so the filters are asked again until both are known
+  - Backfill: `node --env-file=.env tools/itf-draws-backfill.mjs [--from=2026-08-31] [--to=…] [--dry-run]`. It goes week by week (calendar, then draws, no order of play), is resumable and saves each tournament on its own. Log: /mnt/abf24/logs/vps-debian13/itf-draws-backfill.log.
+  - Matching a Polymarket match to its draw match (`drawMatcher`):
+    - same tournament name (`tourNorm`: no accents, no "(CANCELLED)")
+    - start within the tournament dates −3 / +3 days
+    - both players: exact nameKey pair, else unique middle-name match
+    - if both weeks of a series fit, the nearest date wins
+  - Not covered: Challenger / WTA 125 (not on world.tennis); those keep the inferred round.
+  - Analysis with the real round: `node --env-file=.env tools/tennis-rounds.mjs --itf --roi`. It also prints the coverage and how often the guess was right.
 - Job `signals-resolve` (every 10 min since 2026-12-06, was 30: resolved matches left the dashboard lists too late): for signals from 1 h after start up to 14 days, reads the CLOB market; sets `result` (win/loss/void for the pick) and `winner` (also for SKIP rows). Migration 004.
 - **Tennis tabs Herren / Damen (user 2026-12-07: "2 Tabs Damen Herren getrennt mit den gleichen Strategien"):** the single Tennis tab became `#tennis-herren` and `#tennis-damen` (old `#tennis` → Herren). Same strategies and layout; `/api/signals` and `/api/signals/stats` take `gender=atp|wta`, decided per match by `tourOf(tier, match)` (atp-/wta- slug, ITF title M… / W…). Display only, no rule change. History check the same day (ps_tennis_history, 30.9k matches, prices exactly 0.50 = untraded markets excluded): the edge is only in men's ITF (D men +2.7 % z 2.7, G men +3.2 % z 2.8); women ±0 or negative (A women −2.3 % z −2.5) — the user chose to watch both tabs instead of dropping women.
 - **Rounds and weekdays (2026-12-07, read-only research):** `tools/tennis-rounds.mjs` infers the round (Polymarket gives none: Sat/Sun or Mon after a weekend win = quali, main round from consecutive wins, final = last QF+ match of the week; never label a round by who won → look-ahead) — ITF quali R1 favourites win far more than priced (z +5.6). Weekday by **local time**: `ps_tennis_tournament_tz` (migration 022, place = tournament without level/week number → IANA timezone, filled by `tools/tennis-tournament-tz.mjs`: Open-Meteo geocoding + check that ≥ 80 % of exact starts fall 08–21 local; hand list `MANUAL` in the tool, source 'manual' never overwritten; 99.4 % of starts by day). Only `start_exact` rows. Result (ITF, from 2026-09-03, 1 ct): Sunday favourites z +5.6 / ROI +6.2 %, Monday z +3.5 / +3.2 %, Tue–Sat ≈ 0 or negative (women Tue/Wed −3.5 %, Sat −6.8 %); Challenger/WTA 125 nothing positive (Thu −8 %, z −2.1). Local vs UTC moves only 1.5 % of matches. Price bands: every 5-ct band of Sun/Mon is positive (not one band) → **strategy S** (user 2026-12-07): ITF favourite ask 0.50–**0.90** (user's upper limit), local Sunday/Monday, men and women; ctx `localDow` from `localWeekday(tz, start)`, place via `placeOf` (lib/tennis-strategies.mjs). tennis-scan looks up timezones of new ITF places itself before deciding (`fillTimezones({ only })` in `lib/tournament-tz.mjs`; not found → retried after 24 h; no timezone → no S). Already decided BUYs keep their strategy, so S counts from 2026-12-07 on.
+- **Challenger / WTA 125 only as control Z (user 2026-12-09, "1" = variant 1):**
+  - A, D and E fire on ITF only. D's Challenger/WTA 125 band 0.80–0.95 is gone.
+  - Why: no edge there. Paper: Challenger +1.1 % (z 0.3, 208 decided), WTA 125 −16 % (13). History: favourites ±0 or slightly overpriced, no quali edge. And they blurred A/D/E.
+  - The labels say "ab 09.12. nur ITF". Older Challenger buys keep their tags.
+  - Unit test: on a Challenger/WTA 125 match only Z fires. First dry run: A 71 → 47 signals.
+  - Live, if it ever comes: ITF only.
 - **Women: quali vs main draw (2026-12-09, user: "gute Erkenntnisse, vormerken und weiter verfolgen"; details + open follow-ups in `docs/tennis-damen-runden-2026-12-09.md`):**
   - The women's paper PnL runs in waves with the tournament week: Sun/Mon +21 $, Tue–Sat −21 $. Buys with both ranks known lost −36 $; buys with no rank won +27 $ (z +2.3).
   - History (`tools/tennis-rounds.mjs --roi`, ITF women, 1 ct): quali favourites +5.0 % (z 4.2), main R1 −0.4 %, R2+ −3.3 % (z −2.1). The 0.60–0.70 band is weak in every round (R1 −7.7 %). Men: quali +4.9 %, main draw ≈ 0.

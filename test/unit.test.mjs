@@ -9,7 +9,7 @@ import { isLLeague } from '../lib/football-strategies.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
 import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
-import { parseAcceptanceList, pickScale } from '../lib/itf.mjs';
+import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, parseDrawsheet, parseOrderOfPlay, drawMatcher, tourNorm } from '../lib/itf.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
 const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, ...c });
@@ -39,12 +39,18 @@ test('tennis: favourite strategy price bands (edges inclusive)', () => {
   assert.equal(ok('A', { tier: 'itf', ask: 0.86 }), false);
   assert.equal(ok('C', { tier: 'itf', ask: 0.75 }), true);
   assert.equal(ok('C', { tier: 'atp', ask: 0.75 }), false);          // C is ITF only
-  // D: ITF 0.50–0.55 or 0.70–0.80; Challenger/WTA125 0.80–0.95
+  // D: ITF 0.50–0.55 or 0.70–0.80; Challenger/WTA125 no longer (2026-12-09: only control Z there)
   assert.equal(ok('D', { tier: 'itf', ask: 0.52 }), true);
   assert.equal(ok('D', { tier: 'itf', ask: 0.60 }), false);
   assert.equal(ok('D', { tier: 'itf', ask: 0.80 }), true);
   assert.equal(ok('D', { tier: 'atp', ask: 0.75 }), false);
-  assert.equal(ok('D', { tier: 'atp', ask: 0.90 }), true);
+  assert.equal(ok('D', { tier: 'atp', ask: 0.90 }), false);
+  // A and E ITF only since 2026-12-09
+  assert.equal(ok('A', { tier: 'atp', ask: 0.70 }), false);
+  assert.equal(ok('A', { tier: 'wta', ask: 0.70 }), false);
+  assert.equal(ok('E', { tier: 'atp', ask: 0.70, favRank: 100, dogRank: 300 }), false);
+  // on Challenger / WTA 125 only Z fires
+  assert.deepEqual(TENNIS_STRATEGIES.filter(x => !x.retired && x.ok && x.ok({ tier: 'wta', ask: 0.70, favRank: 10, dogRank: 90, localDow: 'Sun' })).map(x => x.key), ['Z']);
   // E needs both ranks and a ratio ≥ 3
   assert.equal(ok('E', { tier: 'itf', ask: 0.70, favRank: 100, dogRank: 300 }), true);
   assert.equal(ok('E', { tier: 'itf', ask: 0.70, favRank: 100, dogRank: 299 }), false);
@@ -306,4 +312,50 @@ test('itf: both players on one rank scale', () => {
   assert.equal(r({ atp_wta: null, itf: 163 }, { atp_wta: 621, itf: 1761 }), 'itf:163 itf:1761');          // Wagner vs Tran
   assert.equal(r({ atp_wta: null, itf: 163 }, { atp_wta: 621, itf: null }), 'itf:163 atp_wta:621');       // not comparable → scan drops both
   assert.equal(r({ atp_wta: null, itf: null }, { atp_wta: 300, itf: null }), 'null:null atp_wta:300');
+});
+
+test('itf draws: filters, round labels, scores, drawsheet, order of play', () => {
+  const filters = { tournamentId: 11, tourType: 'N', filters: [
+    { dataName: 'matchTypeCode', valueCode: 'S', subFilter: [{ valueCode: 'M' }, { valueCode: 'Q' }] },
+    { dataName: 'matchTypeCode', valueCode: 'D', subFilter: [{ valueCode: 'M' }] }] };
+  assert.deepEqual(singlesDraws(filters), { id: 11, tourType: 'N', draws: 'QM' });
+  assert.equal(singlesDraws({ tournamentId: 5, filters: [] }).draws, '');
+  assert.deepEqual([1, 2, 3].map(n => roundLabel('Q', n, 3)), ['Q1', 'Q2', 'Q3']);
+  assert.deepEqual([1, 2, 3, 4, 5].map(n => roundLabel('M', n, 5)), ['R1', 'R2', 'QF', 'SF', 'F']);
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(n => roundLabel('M', n, 6)), ['R1', 'R2', 'R3', 'QF', 'SF', 'F']);
+  const s = (a, l = null) => ({ score: a, losingScore: l });
+  assert.equal(scoreText([{ scores: [s(5), s(7), s(6), null] }, { scores: [s(7), s(6, 5), s(0), null] }]), '5-7 7-6(5) 6-0');
+  assert.equal(scoreText([{ scores: [null] }, { scores: [null] }]), null);
+  const p = (id, g, f) => ({ playerId: id, givenName: g, familyName: f, hiddenPlayer: false });
+  const draw = { koGroups: [{ rounds: [
+    { roundNumber: 1, matches: [
+      { matchId: 1, playStatusCode: 'PC', teams: [{ players: [p(1, 'Ana', 'Maria Lopez'), null], isWinner: true, entryStatus: 'DA', seeding: 1, scores: [s(6), s(6)] },
+                                                   { players: [p(2, 'Bea', 'Ko'), null], entryStatus: 'WC', scores: [s(1), s(2)] }] },
+      { matchId: 2, playStatusCode: 'NP', resultStatusCode: 'BYE', teams: [{ players: [p(3, 'C', 'D'), null], isWinner: true }, { players: [null] }] }] },
+    { roundNumber: 2, matches: [{ matchId: 3, playStatusCode: 'TP', teams: [{ players: [p(1, 'Ana', 'Maria Lopez')] }, { players: [null] }] }] },
+    { roundNumber: 3, matches: [] }] }] };
+  const rows = parseDrawsheet(draw, 'Q');
+  assert.equal(rows.length, 1);                     // bye and undrawn slot skipped
+  assert.equal(rows[0].round, 'Q1'); assert.equal(rows[0].rounds_total, 3); assert.equal(rows[0].winner, 'a');
+  assert.equal(rows[0].a_entry, 'DA'); assert.equal(rows[0].a_seed, 1); assert.equal(rows[0].b_entry, 'WC'); assert.equal(rows[0].score, '6-1 6-2');
+  assert.equal(rows[0].a_key, nameKey('Ana Maria Lopez'));
+  const oop = parseOrderOfPlay([{ courtName: 'Court 1', matches: [{ matchId: 1, schedule: 'Starting at 9:30', matchNumber: 1 }, { matchId: null }] }], '2026-12-09');
+  assert.deepEqual(oop, [{ match_id: 1, play_date: '2026-12-09', court: 'Court 1', schedule: 'Starting at 9:30', order_no: 1 }]);
+});
+
+test('itf draws: Polymarket match → draw match (tournament, week window, names)', () => {
+  assert.equal(tourNorm('M15 Båstad'), tourNorm('M15 Bastad'));
+  assert.equal(tourNorm('W35 Nakhon Pathom (CANCELLED)'), tourNorm('W35 Nakhon Pathom'));
+  const row = (id, t, start, a, b, extra = {}) => ({ match_id: id, t_name: t, start_date: start, end_date: new Date(+new Date(start) + 6 * 864e5).toISOString().slice(0, 10),
+    a_key: nameKey(a), b_key: nameKey(b), ...extra });
+  const find = drawMatcher([
+    row(1, 'W15 Antalya', '2026-12-07', 'Julia Ehrenberger', 'Hana Shabanpour', { round: 'Q3' }),
+    row(2, 'W15 Antalya', '2026-11-30', 'Julia Ehrenberger', 'Hana Shabanpour', { round: 'R1' }),
+    row(3, 'W15 Antalya', '2026-12-07', 'Stefan Horia Haita', 'Ana Ko', { round: 'R1' }),
+  ]);
+  assert.equal(find('W15 Antalya', 'Hana Shabanpour', 'Julia Ehrenberger', '2026-12-08T06:30:00Z').match_id, 1);   // order-free, right week
+  assert.equal(find('W15 Antalya', 'Julia Ehrenberger', 'Hana Shabanpour', '2026-12-01T09:00:00Z').match_id, 2);
+  assert.equal(find('W15 Antalya', 'Stefan Haita', 'Ana Ko', '2026-12-09T09:00:00Z').match_id, 3);                 // middle name missing
+  assert.equal(find('W15 Monastir', 'Julia Ehrenberger', 'Hana Shabanpour', '2026-12-08T06:30:00Z'), null);
+  assert.equal(find('W15 Antalya', 'Julia Ehrenberger', 'Hana Shabanpour', '2026-12-25T06:30:00Z'), null);
 });

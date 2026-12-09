@@ -7,7 +7,7 @@
 //   Main round = 1 + max(main-draw wins of the two players): 1 = R1, 2 = R2, 3 = QF, 4 = SF, 5 = F (32 draw; 48/64 draws shift).
 //   Final = last match of the week's QF+ cluster of a tournament (independent of the result); QF/SF from the chain only.
 // Surprise = favourite lost. z = (fav wins − Σ price) / √Σ p(1−p): < 0 → more surprises than the prices said.
-// Usage: node --env-file=.env tools/tennis-rounds.mjs [from=2026-09-03] [--roi]
+// Usage: node --env-file=.env tools/tennis-rounds.mjs [from=2026-09-03] [--roi] [--itf]
 import { sql, closeDb } from '../lib/db.mjs';
 import { isMainTour, tourOf, itfLevel } from '../lib/tennis-strategies.mjs';
 import { tournamentOf } from '../lib/tennis-players.mjs';
@@ -87,25 +87,53 @@ for (const grp of ['alle', 'ITF', 'ITF Herren', 'ITF Damen', 'Chall/125', 'Chall
 
 // --roi (2026-12-09, user: women's paper PnL runs in waves): ITF favourite ROI per round and price band, buying at
 // closing price + 1 ct. Found: women quali +5.0 % (z 4.2), main R1 −0.4 %, R2+ −3.3 % (z −2.1); 0.60–0.70 bad in every round.
+// --itf (2026-12-09): the REAL round from the ITF draws (ps_itf_draw_matches, job itf-draws + backfill) instead of the
+// guess; only matches found in a draw count. Also prints how often the guess was right.
+const ITF = process.argv.includes('--itf');
+if (ITF) {
+  const { drawMatcher } = await import('../lib/itf.mjs');
+  const rows = await sql`SELECT d.match_id, d.round, d.draw, d.a_key, d.b_key, d.play_date, t.name t_name, t.start_date, t.end_date
+    FROM ps_itf_draw_matches d JOIN ps_itf_tournaments t USING (tournament_key)`;
+  const find = drawMatcher(rows);
+  let itfN = 0, found = 0;
+  const cross = {};
+  for (const m of matches) {
+    if (m.level !== 'ITF') continue;
+    itfN++;
+    const d = find(m.tour, m.r.player_a, m.r.player_b, m.r.start_time);
+    m.real = d ? d.round : null;
+    if (!d) continue;
+    found++;
+    const guess = m.quali ? 'Quali' : m.round === 1 ? 'R1' : 'R2+', real = d.draw === 'Q' ? 'Quali' : d.round === 'R1' ? 'R1' : 'R2+';
+    cross[`${guess}→${real}`] = (cross[`${guess}→${real}`] ?? 0) + 1;
+  }
+  console.log(`\nITF-Auslosung gefunden: ${found} von ${itfN} ITF-Spielen (${(100 * found / Math.max(1, itfN)).toFixed(1)} %)`);
+  console.log('geschätzt → echt:', Object.entries(cross).sort().map(([k, v]) => `${k} ${v}`).join(' · '));
+}
+
 if (process.argv.includes('--roi')) {
   const band = f => f < 0.6 ? '0.50-0.60' : f < 0.7 ? '0.60-0.70' : f < 0.8 ? '0.70-0.80' : f < 0.9 ? '0.80-0.90' : '0.90+';
-  const RD = m => m.quali ? 'Quali' : m.round === 1 ? 'Hauptfeld R1' : 'ab R2';
+  const RD = m => ITF ? (/^Q/.test(m.real) ? 'Quali' : m.real === 'R1' ? 'Hauptfeld R1' : 'ab R2')
+    : m.quali ? 'Quali' : m.round === 1 ? 'Hauptfeld R1' : 'ab R2';
   const roi = {};
   for (const m of matches) {
     if (m.level !== 'ITF' || m.r.void || Math.abs(m.r.pa - 0.5) <= 0.005) continue;
+    if (ITF && !m.real) continue;
     const favA = m.r.pa >= 0.5, fav = favA ? m.r.pa : 1 - m.r.pa;
     const won = nameKey(m.r.winner) === nameKey(favA ? m.r.player_a : m.r.player_b) ? 1 : 0;
     const g = m.g === 'wta' ? 'Damen' : 'Herren';
-    const keys = [`${g}|${RD(m)}|alle`, `${g}|${RD(m)}|${band(fav)}`];
+    const keys = [`${g}|${RD(m)}|alle`, `${g}|${RD(m)}|${band(fav)}`, ...(ITF ? [`${g}|Runde|${m.real}`] : [])];
     if (fav >= 0.6 && fav < 0.85) keys.push(`${g}|${RD(m)}|0.60-0.85 (A)`);
     for (const k of keys) {
       const x = roi[k] ??= { n: 0, w: 0, sp: 0, sv: 0, c: 0 };
       x.n++; x.w += won; x.sp += fav; x.sv += fav * (1 - fav); x.c += Math.min(0.99, fav + 0.01);
     }
   }
-  for (const g of ['Damen', 'Herren']) for (const rd of ['Quali', 'Hauptfeld R1', 'ab R2']) {
-    console.log(`\nROI ITF ${g} — ${rd}`);
-    for (const b of ['alle', '0.60-0.85 (A)', '0.50-0.60', '0.60-0.70', '0.70-0.80', '0.80-0.90', '0.90+']) {
+  for (const g of ['Damen', 'Herren']) for (const rd of ['Quali', 'Hauptfeld R1', 'ab R2', ...(ITF ? ['Runde'] : [])]) {
+    console.log(`\nROI ITF ${g} — ${rd === 'Runde' ? 'je echter Runde' : rd}${ITF ? ' (echte Runde)' : ''}`);
+    const labels = rd === 'Runde' ? ['Q1', 'Q2', 'Q3', 'R1', 'R2', 'R3', 'QF', 'SF', 'F']
+      : ['alle', '0.60-0.85 (A)', '0.50-0.60', '0.60-0.70', '0.70-0.80', '0.80-0.90', '0.90+'];
+    for (const b of labels) {
       const x = roi[`${g}|${rd}|${b}`]; if (!x) continue;
       console.log(`  ${b.padEnd(15)}${String(x.n).padStart(6)}  Treffer ${(100 * x.w / x.n).toFixed(1)} % erw ${(100 * x.sp / x.n).toFixed(1)} %` +
         `  z ${((x.w - x.sp) / Math.sqrt(x.sv)).toFixed(1).padStart(5)}  ROI(1ct) ${(100 * (x.w - x.c) / x.c).toFixed(1).padStart(5)} %`);
