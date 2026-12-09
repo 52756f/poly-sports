@@ -188,7 +188,10 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
   - **Real rounds (backfill done 2026-12-09, `tennis-rounds.mjs --itf --roi`):** quali holds — women z 2.8 / +1.7 %, men z 4.1 / +3.4 %. The edge sits in Q1/Q2; Q3 has none (women −5.2 %, men −1.1 %). Main R1: men z 2.7 / +1.4 %, women ≈ 0. R2+: nothing for both. The old inferred round was often wrong (2,813 "R1" were quali).
 - **Kelly in paper mode (`lib/kelly.mjs`, 2026-12-09, user: "Kelly-Auswertung im Papiermodus, Balance erst im Livemodus" + "nur bei z ≥ 2"):**
   - Evaluation only: notional bankroll 100 $, no orders, no wallet reads. The real balance is used only in live mode, if that ever comes.
-  - Win probability per segment from `ps_tennis_history` **before the first paper buy** (out of sample): gender × ITF/Chall-125 × real round class (Q / R1 / R2+, fallback "*" if the round segment has n < 100) × price band.
+  - Win probability per segment from `ps_tennis_history` **before the first paper buy** (out of sample): gender × ITF/Chall-125 × real round class × price band.
+    - Round classes (user: "Kelly dort verwenden, wo wir einen Vorteil gemessen haben"): early quali (before the last quali round), last quali round (Q2 of 2 / Q3 of 3: no edge), main R1, R2+. Needs `itf_rounds_total` (migration 026).
+    - A buy with a known round uses only its own round segment (n ≥ 100, else no stake). The all-rounds band is only for buys without a round (Challenger / WTA 125, unmatched ITF).
+    - First result (09.12.): men 18 buys +10.09 $, women 16 buys +8.96 $ on 100 $ each. About 40 segments → at z ≥ 2 about one is active by chance.
   - Conservative edge = hit − Ø price − 1 ct − 1 SE. **Stake only if z ≥ 2 and edge > 0.**
   - Sizing: ¼ Kelly f* = edge/(1−p), max 5 % per buy, max 50 % open, at least 5 shares (else "unter 5 Anteilen").
   - Simulation runs over the decided paper buys in `decided_at` order; money is tied up until the result.
