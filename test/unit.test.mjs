@@ -9,6 +9,7 @@ import { isLLeague } from '../lib/football-strategies.mjs';
 import { parseRankingsText } from '../lib/rankings.mjs';
 import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
+import { bandOf, roundClass, kellyFraction, buildSegments, segmentFor, simulateKelly, KELLY } from '../lib/kelly.mjs';
 import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, parseDrawsheet, parseOrderOfPlay, drawMatcher, tourNorm } from '../lib/itf.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
@@ -360,4 +361,41 @@ test('itf draws: Polymarket match → draw match (tournament, week window, names
   assert.equal(find('W15 Antalya', 'Stefan Haita', 'Ana Ko', '2026-12-09T09:00:00Z').match_id, 3);                 // middle name missing
   assert.equal(find('W15 Monastir', 'Julia Ehrenberger', 'Hana Shabanpour', '2026-12-08T06:30:00Z'), null);
   assert.equal(find('W15 Antalya', 'Julia Ehrenberger', 'Hana Shabanpour', '2026-12-25T06:30:00Z'), null);
+});
+
+test('kelly: bands, round classes, fraction', () => {
+  assert.equal(bandOf(0.5), '0.50–0.60'); assert.equal(bandOf(0.7), '0.70–0.80'); assert.equal(bandOf(0.49), null);
+  assert.deepEqual(['Q1', 'Q3', 'R1', 'R2', 'QF', 'F', null].map(roundClass), ['Q', 'Q', 'R1', 'R2+', 'R2+', 'R2+', null]);
+  assert.ok(Math.abs(kellyFraction(0.05, 0.75) - 0.2) < 1e-9);     // edge 5 ct at 0.75 → 20 % full Kelly
+  assert.equal(kellyFraction(0.05, 1), 0);
+});
+
+test('kelly: segments from history, z gate, round fallback, out-of-sample simulation', () => {
+  // 200 ITF women quali matches at 0.75, favourite wins 180 (90 %): strong edge; 200 main-draw R2 at 0.75 winning 150 (75 %): none
+  const hist = [];
+  const m = (i, round, won) => ({ tier: 'itf', title: `W15 Antalya: Fav ${i} vs Dog ${i}`, player_a: `Fav ${i}`, player_b: `Dog ${i}`,
+    winner: won ? `Fav ${i}` : `Dog ${i}`, price_a: 0.75, void: false, itf_round: round });
+  for (let i = 0; i < 200; i++) hist.push(m(i, 'Q2', i < 180));
+  for (let i = 200; i < 400; i++) hist.push(m(i, 'R2', i < 350));
+  const segs = buildSegments(hist);
+  assert.equal(segs.get('wta|ITF|Q|0.70–0.80').n, 200);
+  assert.equal(segs.get('wta|ITF|*|0.70–0.80').n, 400);
+  const q = segmentFor(segs, { gender: 'wta', tier: 'itf', round: 'Q1', price: 0.75 });
+  assert.equal(q.key, 'wta|ITF|Q|0.70–0.80'); assert.ok(q.z > 2 && q.edge > 0.1);
+  const r2 = segmentFor(segs, { gender: 'wta', tier: 'itf', round: 'SF', price: 0.75 });
+  assert.equal(r2.key, 'wta|ITF|R2+|0.70–0.80'); assert.ok(r2.z < 2);
+  const none = segmentFor(segs, { gender: 'wta', tier: 'itf', round: null, price: 0.75 });   // no round → all rounds
+  assert.equal(none.key, 'wta|ITF|*|0.70–0.80');
+  const t = h => new Date(Date.UTC(2026, 11, 10, h)).toISOString();
+  const buys = [
+    { id: 1, decided_at: t(1), resolved_at: t(3), start_time: t(2), pm_price: 0.75, result: 'win', tier: 'itf', match: 'W15 Antalya: A vs B', itf_round: 'Q1' },
+    { id: 2, decided_at: t(4), resolved_at: t(6), start_time: t(5), pm_price: 0.75, result: 'loss', tier: 'itf', match: 'W15 Antalya: C vs D', itf_round: 'R2' },
+  ];
+  const sim = simulateKelly(buys, segs, { ...KELLY, start: 1000 });
+  assert.equal(sim.bets, 1);                                          // R2 buy has z < 2 → no stake
+  assert.equal(sim.skipped.noEdge, 1);
+  const b1 = sim.per.get('1');
+  assert.ok(b1.stake > 0 && b1.stake <= 50.01);                       // capped at 5 % of 1000
+  assert.ok(Math.abs(sim.end - (1000 + b1.pnl)) < 0.01);
+  assert.equal(simulateKelly(buys, segs, { ...KELLY, start: 10 }).skipped.tooSmall, 1);   // 10 $ → under 5 shares
 });

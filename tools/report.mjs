@@ -7,6 +7,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { signalStats, STATS_COLUMNS } from '../lib/signal-stats.mjs';
+import { loadKellySegments } from '../lib/kelly.mjs';
 import { tourOf } from '../lib/tennis-strategies.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,6 +70,24 @@ function paperReport(st, decided) {
   else table(['Merkmal', 'Gruppe', 'n', 'W–L', 'Treffer', 'Ø Preis', 'PnL', 'z'], flagged, [2, 4, 5, 6, 7]);
 }
 
+// Kelly in paper mode (lib/kelly.mjs): notional bankroll, stake only in history segments with z ≥ 2.
+function kellyReport(k, decided) {
+  const c = k.cfg;
+  title(`Kelly im Papiermodus (Start ${de(c.start)} $ angenommen, ${c.fraction * 100} % Kelly, max ${c.maxBet * 100} %/Kauf, nur Segmente z ≥ ${c.zMin})`);
+  console.log(`Bankroll ${de(c.start)} $ → ${de(k.end)} $ (${usd(k.pnl)}, ${pct(k.roi)}) · ${k.bets} Käufe (${k.wins}–${k.losses}), eingesetzt ${de(k.staked)} $ · größter Rückgang ${pct(-k.maxDrawdown)}`);
+  console.log(`ohne Kelly-Einsatz: ${k.skipped.noEdge} kein belegter Vorteil, ${k.skipped.tooSmall} Einsatz unter ${c.minShares} Anteilen, ${k.skipped.noRoom} kein Platz`);
+  const act = k.segments.filter(x => x.active);
+  console.log(`Segmente mit z ≥ ${c.zMin} (Historie vor dem ersten Papierkauf): ${act.length ? '' : 'keine'}`);
+  if (act.length) table(['Segment', 'n', 'Treffer', 'Ø Preis', 'z', 'Vorteil netto'],
+    act.map(x => [x.label, x.n, pct(x.hit), de(x.avgPrice), de(x.z), pct(x.edge)]), [1, 2, 3, 4, 5]);
+  const bought = decided.filter(d => d.k_stake > 0);
+  if (bought.length) {
+    console.log('Kelly-Käufe (neueste zuerst):');
+    table(['Start', 'Spiel', 'Runde', 'Preis', 'Einsatz', 'Ergebnis', 'Kelly-PnL'],
+      bought.slice(0, 15).map(d => [when(new Date(d.start)), d.match.slice(0, 50), d.round ?? '—', de(d.pm_price), usd(d.k_stake), d.result, usd(d.k_pnl)]), [3, 4, 6]);
+  }
+}
+
 async function upcoming(tx, sport, gender) {
   const rows = (await tx`SELECT start_time, match, tier, pick, pm_price, strategy, rank_a, rank_b, player_a, model_prob, edge FROM ps_signals
     WHERE sport = ${sport} AND decision = 'BUY' AND result IS NULL AND start_time > now() ORDER BY start_time LIMIT 200`)
@@ -101,8 +120,11 @@ async function sportReport(tx, sport, gender) {
   console.log(`══ ${label} — Auswertung im Papiermodus, Stand ${when(new Date())} (Wien) ══`);
   await scannerState(tx, `${sport === 'tennis' ? 'tennis' : 'football'}-scan`);
   const rows = await tx`SELECT ${tx(STATS_COLUMNS)} FROM ps_signals WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
-  const st = signalStats(rows, sport, gender);
+  const first = rows.reduce((m, r) => r.decided_at && (!m || r.decided_at < m) ? r.decided_at : m, null);
+  const kellySegs = sport === 'tennis' && first ? await loadKellySegments(tx, first) : null;
+  const st = signalStats(rows, sport, gender, { kellySegs });
   paperReport(st, st.decided);
+  if (st.kelly) kellyReport(st.kelly, st.decided);
   await upcoming(tx, sport, gender);
   if (sport === 'tennis') await rankCoverage(tx, gender, false);
 }

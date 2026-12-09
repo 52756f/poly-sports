@@ -4,7 +4,7 @@
 // (job itf-entries). Read-only towards ITF (one browser_hub session, 4 s between calls). DRY: DB changes rolled back.
 import { sql } from '../lib/db.mjs';
 import { withItfSite } from '../lib/itf.mjs';
-import { fetchTournamentDraws, saveTournamentDraws } from '../lib/itf-draws.mjs';
+import { fetchTournamentDraws, saveTournamentDraws, assignRounds } from '../lib/itf-draws.mjs';
 
 class DryRollback extends Error {}
 
@@ -45,6 +45,8 @@ export async function run({ live = false, log = console.log } = {}) {
     else if (err instanceof AggregateError) throw new Error(`DB: ${err.errors.map(e => `${e.code ?? ''} ${e.message}`).join('; ')}`);
     else throw err;
   }
-  return `${live ? '' : 'Test (nichts gespeichert): '}${results.length} Turniere, ${matches} Einzel-Spiele (${played} entschieden), ` +
+  // the real round onto paper signals and the price history (migration 025)
+  const ar = live ? await assignRounds(sql, { log }) : { signals: 0, history: 0 };
+  return `${live ? '' : 'Test (nichts gespeichert): '}${ar.signals || ar.history ? `Runde zugeordnet: ${ar.signals} Signale, ${ar.history} Historie · ` : ''}${results.length} Turniere, ${matches} Einzel-Spiele (${played} entschieden), ` +
     `${scheduled} Spielplan-Einträge${oopFailed.length ? ` (${oopFailed.length} Spielpläne fehlgeschlagen)` : ''}${done ? `, ${done} Turniere abgeschlossen` : ''}${failed.length ? `, ${failed.length} fehlgeschlagen` : ''}`;
 }

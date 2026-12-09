@@ -3,14 +3,15 @@
 // calendar → ps_itf_tournaments, then every tournament's singles draws → ps_itf_draw_matches (no order of play: it
 // costs 1–9 calls per tournament and the round is in the draw). Resumable: tournaments with draws_done are skipped,
 // each tournament is saved on its own. Read-only towards ITF; one browser_hub session per week, 4 s between calls.
-// Usage: node --env-file=.env tools/itf-draws-backfill.mjs [--from=2026-08-31] [--to=<last Monday>] [--dry-run]
+// Usage: node --env-file=.env tools/itf-draws-backfill.mjs [--from=2026-08-31] [--to=<last Monday>] [--dry-run] [--rounds-only]
 //   (run in the background, log to /mnt/abf24/logs/vps-debian13/itf-draws-backfill.log; ~3 calls × 4 s per tournament)
 import { sql, closeDb } from '../lib/db.mjs';
 import { withItfSite, calendarPath, CIRCUITS } from '../lib/itf.mjs';
-import { fetchTournamentDraws, saveTournamentDraws, upsertCalendarTournament } from '../lib/itf-draws.mjs';
+import { fetchTournamentDraws, saveTournamentDraws, upsertCalendarTournament, assignRounds } from '../lib/itf-draws.mjs';
 
 const arg = n => process.argv.find(a => a.startsWith(`--${n}=`))?.split('=')[1];
 const dry = process.argv.includes('--dry-run');
+const roundsOnly = process.argv.includes('--rounds-only');   // only write the real round onto signals / history
 const DAY = 86_400_000, PAUSE = 4000;
 const day = d => new Date(d).toISOString().slice(0, 10);
 const monday = d => { const x = new Date(`${day(d)}T00:00:00Z`); return new Date(+x - ((x.getUTCDay() + 6) % 7) * DAY); };
@@ -25,7 +26,7 @@ const log = (...a) => console.log(ts(), ...a);
 const ATTEMPTS = 4, COOLDOWN = 120_000;
 class Blocked extends Error {}
 let total = 0, failedTotal = 0;
-for (let w = from; w <= to; w = new Date(+w + 7 * DAY)) {
+for (let w = from; !roundsOnly && w <= to; w = new Date(+w + 7 * DAY)) {
   const wFrom = day(w), wTo = day(+w + 6 * DAY);
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     let left = 0;
@@ -66,5 +67,6 @@ for (let w = from; w <= to; w = new Date(+w + 7 * DAY)) {
     else { failedTotal += left; log(`  Woche ${wFrom}: ${left} Turniere bleiben offen (später erneut starten)`); }
   }
 }
+if (!dry) await assignRounds(sql, { log: m => log(`Runde: ${m}`) });
 log(`fertig${dry ? ' (Test, nichts gespeichert)' : ''}: ${total} Spiele, ${failedTotal} Turniere offen geblieben`);
 await closeDb();

@@ -708,6 +708,39 @@ async function tennisPage(gender, label) {
   });
 }
 
+// Kelly in paper mode (2026-12-09, lib/kelly.mjs): notional bankroll, stake only in history segments with z ≥ 2.
+function kellyCard(st, id) {
+  const k = st.kelly;
+  if (!k) return '';
+  const c = k.cfg, act = k.segments.filter(x => x.active);
+  const kpi = (label, value, cls = '') => `<div><div class="text-xs text-muted">${esc(label)}</div><div class="text-lg font-semibold num ${cls}">${value}</div></div>`;
+  return `<div class="card mt-4 md:mt-6 overflow-hidden">
+    <div class="px-4 md:px-6 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-semibold">Kelly im Papiermodus</h2>
+      <span class="text-xs text-muted">Angenommene Start-Bankroll ${fmt.usd(c.start)} (echtes Guthaben erst im Live-Modus) · ${c.fraction * 100} % Kelly · max ${c.maxBet * 100} % je Kauf, ${c.maxOpen * 100} % offen · nur Segmente mit z ≥ ${c.zMin}</span>
+    </div>
+    <div class="p-4 md:p-6 grid grid-cols-2 md:grid-cols-6 gap-4">
+      ${kpi('Bankroll jetzt', fmt.usd(k.end))}
+      ${kpi('Gewinn', fmt.signedUsd(k.pnl), tone(k.pnl))}
+      ${kpi('Rendite', fmt.signedPct(k.roi), tone(k.roi))}
+      ${kpi('Kelly-Käufe', `${fmt.num(k.bets)} <span class="text-sm text-muted">(${k.wins}/${k.losses})</span>`)}
+      ${kpi('größter Rückgang', fmt.pct(k.maxDrawdown), k.maxDrawdown > 0 ? 'text-neg' : '')}
+      ${kpi('ohne Einsatz', fmt.num(k.skipped.noEdge + k.skipped.tooSmall + k.skipped.noRoom))}
+    </div>
+    <p class="px-4 md:px-6 text-xs text-muted">Ohne Einsatz: ${fmt.num(k.skipped.noEdge)} kein belegter Vorteil · ${fmt.num(k.skipped.tooSmall)} Kelly-Einsatz unter ${c.minShares} Anteilen · ${fmt.num(k.skipped.noRoom)} kein Platz (zu viel offen).</p>
+    <div id="${id}-kelly-chart" class="h-48 px-4 md:px-6 mt-2"></div>
+    <div class="px-4 md:px-6 py-4">
+      <div class="text-sm font-semibold mb-2">Segmente mit belegtem Vorteil (z ≥ ${c.zMin}, Historie vor dem ersten Papierkauf)</div>
+      ${act.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr>
+        ${['Segment', 'Spiele', 'Favorit gewinnt', 'Ø Preis', 'z', 'Vorteil netto'].map((h, i) => `<th class="th ${i ? 'text-right' : ''}">${h}</th>`).join('')}</tr></thead>
+        <tbody>${act.map(x => `<tr><td class="td text-ink">${esc(x.label)}</td><td class="td text-right num">${fmt.num(x.n)}</td>
+          <td class="td text-right num">${fmt.pct(x.hit)}</td><td class="td text-right num">${fmt.price(x.avgPrice)}</td>
+          <td class="td text-right num text-pos">${x.z.toFixed(1)}</td><td class="td text-right num ${tone(x.edge)}">${fmt.signedPct(x.edge)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="text-sm text-muted">Kein Segment mit z ≥ 2 — Kelly setzt nichts.</p>'}
+      <p class="text-xs text-muted mt-2">Vorteil netto = Trefferquote − Ø Preis − 1 ct Kosten − 1 Standardfehler. Einsatz = ${c.fraction * 100} % × Vorteil ÷ (1 − Preis) × Bankroll.</p>
+    </div></div>`;
+}
+
 // id = element prefix (#<id>-stats, -pnl-chart, -decided); defaults to the sport.
 async function renderSignalStats(sport, { gender = null, id = sport } = {}) {
   const st = await api(`api/signals/stats?sport=${sport}${gender ? `&gender=${gender}` : ''}`);
@@ -729,6 +762,7 @@ async function renderSignalStats(sport, { gender = null, id = sport } = {}) {
         <td class="td text-right num ${tone(x.roi)}">${fmt.signedPct(x.roi)}</td></tr>`).join('')}</tbody>
     </table></div></div>
     ${facetsCard(st)}
+    ${kellyCard(st, id)}
     <div class="card p-6 mt-4 md:mt-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-semibold">Laufende Auswertung: Papier-Gewinn kumuliert</h2>
@@ -750,6 +784,13 @@ async function renderSignalStats(sport, { gender = null, id = sport } = {}) {
     ] },
     options: { plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), callbacks: { label: c => `${c.dataset.label}: ${fmt.signedUsd(c.parsed.y)}` } } } },
   }) : null, ['line-chart', 'Noch nichts entschieden', 'Sobald die ersten Kaufsignale entschieden sind, erscheint hier der Verlauf.']);
+  const ktl = st.kelly?.timeline ?? [];
+  if (st.kelly) renderChart(`${id}-kelly-chart`, ktl.length ? () => ({
+    type: 'line',
+    data: { labels: [fmt.dt(st.decided.at(-1)?.start), ...ktl.map(x => fmt.dt(x.t))], datasets: [
+      { label: 'Bankroll', data: [st.kelly.start, ...ktl.map(x => x.equity)], borderColor: cssVar('--chart-2'), tension: 0.2, pointRadius: ktl.length > 40 ? 0 : 2 }] },
+    options: { plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), callbacks: { label: c => fmt.usd(c.parsed.y) } } } },
+  }) : null, ['line-chart', 'Noch kein Kelly-Kauf', 'Kelly setzt nur in Segmenten mit z ≥ 2 und wenn der Einsatz mindestens 5 Anteile ergibt.']);
   const res = r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren') : badge('badge-neutral', 'abgesagt');
   dataTable(`${id}-decided`, {
     title: 'Entschiedene Kaufsignale', rows: st.decided, defaultSort: 'start', defaultDir: -1,
@@ -761,6 +802,11 @@ async function renderSignalStats(sport, { gender = null, id = sport } = {}) {
       { key: 'pm_price', label: 'Preis', align: 'right', render: r => fmt.price(r.pm_price) },
       { key: 'result', label: 'Ergebnis', render: res },
       { key: 'pnl', label: `Gewinn (${st.shares} Sh.)`, align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
+      ...(st.kelly ? [
+        { key: 'round', label: 'Runde', render: r => r.round ? esc(r.round) : '<span class="text-muted">—</span>' },
+        { key: 'k_stake', label: 'Kelly-Einsatz', align: 'right', render: r => r.k_stake ? fmt.usd(r.k_stake) : `<span class="text-muted" title="${esc(r.k_why ?? '')}">—</span>` },
+        { key: 'k_pnl', label: 'Kelly-Gewinn', align: 'right', render: r => r.k_stake ? `<span class="${tone(r.k_pnl)}">${fmt.signedUsd(r.k_pnl)}</span>` : '' },
+      ] : []),
     ],
     empty: ['hourglass', 'Noch nichts entschieden', 'Ergebnisse werden alle 30 Minuten ab 1 Stunde nach Spielbeginn abgeholt.'],
   });

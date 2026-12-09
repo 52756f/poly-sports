@@ -11,6 +11,7 @@ import { TENNIS_STRATEGIES, strategyKeys, isMainTour, tourOf, itfLevel, MANUAL_R
 import { rankIndex, nameKey } from '../lib/names.mjs';
 import { SURFACES, aliasMap, tournamentOf } from '../lib/tennis-players.mjs';
 import { signalStats, STATS_COLUMNS } from '../lib/signal-stats.mjs';
+import { loadKellySegments } from '../lib/kelly.mjs';
 
 // A name of an upcoming match without its own profile ("Agustin Eduardo Cuellar") → the one profile whose key holds all its
 // name parts plus more ("… Cuellar Lorberg"); null when none or several fit. Same rule as mergeAliases in the job.
@@ -304,7 +305,10 @@ const api = {
     const sport = url.searchParams.get('sport') || 'tennis';
     const gender = sport === 'tennis' ? genderParam(url) : null;
     const rows = await db`SELECT ${db(STATS_COLUMNS)} FROM ps_signals WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
-    return signalStats(rows, sport, gender);
+    // Kelly segments from history before the first paper buy (out of sample), cached 1 h
+    const first = rows.reduce((m, r) => r.decided_at && (!m || r.decided_at < m) ? r.decided_at : m, null);
+    const kellySegs = sport === 'tennis' && first ? await loadKellySegments(db, first) : null;
+    return signalStats(rows, sport, gender, { kellySegs });
   },
 
   'GET /api/signals': async (req, url) => {

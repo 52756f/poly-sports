@@ -113,7 +113,7 @@ if (ITF) {
 
 if (process.argv.includes('--roi')) {
   const band = f => f < 0.6 ? '0.50-0.60' : f < 0.7 ? '0.60-0.70' : f < 0.8 ? '0.70-0.80' : f < 0.9 ? '0.80-0.90' : '0.90+';
-  const RD = m => ITF ? (/^Q/.test(m.real) ? 'Quali' : m.real === 'R1' ? 'Hauptfeld R1' : 'ab R2')
+  const RD = m => ITF ? (/^Q\d/.test(m.real) ? 'Quali' : m.real === 'R1' ? 'Hauptfeld R1' : 'ab R2')
     : m.quali ? 'Quali' : m.round === 1 ? 'Hauptfeld R1' : 'ab R2';
   const roi = {};
   for (const m of matches) {

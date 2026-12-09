@@ -65,3 +65,20 @@ Men for comparison: quali +4.9 % (0.60–0.85 band: +8.5 %, z 3.8). Main R1 +0.6
 2. **Price after the decision:** compare the paper buy price with the last price before start (`ps_signals` ask/bid at `last_seen`). Does the price fall after early decisions? This would test the "≥ 6 h ahead" loss.
 3. **Re-check with more paper data** (≈ 2026-12-23): women's paper PnL per inferred round, Sun/Mon vs Tue–Sat, ranks known vs unknown.
 4. Strategy S (Sun/Mon) is the weekday proxy for the quali. Compare S with a round-based Q once Q exists.
+
+## 4. Nachtrag: echte Runden (ITF-Auslosungen, 09.12. nachmittags)
+
+Das Nachladen der world.tennis-Auslosungen ist fertig: 21.733 Spiele, 95 % der Historie mit echter Runde. Die geschätzte Runde lag oft falsch: 2.813 als „R1“ gezählte Spiele waren Quali.
+
+| ITF, ROI mit 1 ct | Damen | Herren |
+|---|---|---|
+| Quali gesamt | z 2,8, +1,7 % | z 4,1, +3,4 % |
+| Q1 | z 3,7, +4,6 % | z 3,8, +6,0 % |
+| Q2 | z 1,7, +1,5 % | z 2,8, +3,7 % |
+| Q3 | z −1,4, −5,2 % | z 0,1, −1,1 % |
+| Hauptfeld R1 | z −0,8, −2,1 % | z 2,7, +1,4 % |
+| ab R2 | z −0,8, −2,3 % | z −0,4, −1,8 % |
+
+- Der Quali-Befund hält, bei den Damen aber schwächer als mit der geschätzten Runde (+5,0 % → +1,7 %).
+- Der Vorteil sitzt in Q1/Q2; Q3 (letzte Quali-Runde) hat keinen.
+- Offen: Q3 aus dem Kelly-Quali-Segment nehmen; eine mögliche Strategie „Q“ nur für Q1/Q2.

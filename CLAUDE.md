@@ -185,6 +185,15 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
     1. a paper strategy "Q" (ITF favourite in quali matches only, round inferred at scan time)
     2. a test of the price drift after early decisions
     3. a re-check with more paper data around 2026-12-23
+  - **Real rounds (backfill done 2026-12-09, `tennis-rounds.mjs --itf --roi`):** quali holds — women z 2.8 / +1.7 %, men z 4.1 / +3.4 %. The edge sits in Q1/Q2; Q3 has none (women −5.2 %, men −1.1 %). Main R1: men z 2.7 / +1.4 %, women ≈ 0. R2+: nothing for both. The old inferred round was often wrong (2,813 "R1" were quali).
+- **Kelly in paper mode (`lib/kelly.mjs`, 2026-12-09, user: "Kelly-Auswertung im Papiermodus, Balance erst im Livemodus" + "nur bei z ≥ 2"):**
+  - Evaluation only: notional bankroll 100 $, no orders, no wallet reads. The real balance is used only in live mode, if that ever comes.
+  - Win probability per segment from `ps_tennis_history` **before the first paper buy** (out of sample): gender × ITF/Chall-125 × real round class (Q / R1 / R2+, fallback "*" if the round segment has n < 100) × price band.
+  - Conservative edge = hit − Ø price − 1 ct − 1 SE. **Stake only if z ≥ 2 and edge > 0.**
+  - Sizing: ¼ Kelly f* = edge/(1−p), max 5 % per buy, max 50 % open, at least 5 shares (else "unter 5 Anteilen").
+  - Simulation runs over the decided paper buys in `decided_at` order; money is tied up until the result.
+  - Shown in `tools/report.mjs` (block "Kelly im Papiermodus") and on the dashboard Tennis tabs (card + columns Runde / Kelly-Einsatz / Kelly-Gewinn).
+  - Unit tests in `test/unit.test.mjs`.
 - Evaluation: `GET /api/signals/stats?sport=tennis` → Tennis tab "Auswertung im Papiermodus": per strategy (A incl. A+B, B incl. A+B, only A/B, A+B, per tour) signals, resolved, hit rate vs. Ø price, paper PnL with 5 shares per signal (void = refund 0.50), ROI.
 - **"Auswertung nach Merkmal"** (2026-12-06, user: "die Ergebnisse von allen Seiten beleuchten", Tennis + Fußball tabs): `signalFacets()` in `dashboard/server.mjs` groups the decided paper buys by one feature at a time — level (M15/M25/W15/…/Challenger/WTA 125; football: league, top 12), price in 5 ¢ bands, favourite vs underdog, ranks known (tennis), lead time (decided_at → start), spread — with hit rate vs Ø price, PnL and z = (wins − Σ price)/√Σ p(1−p); only |z| ≥ 2 is marked (★/⚠). Read-only; no strategy changes from it without the user.
 - Running evaluation (2026-12-04, Tennis + Fußball tabs): same endpoint also returns `timeline` (cumulative paper PnL in match-start order: all / A / B → line chart), `decided` (all resolved BUY signals → table "Entschiedene Kaufsignale") and counts `pending` (started, no result yet) / `upcoming`.
