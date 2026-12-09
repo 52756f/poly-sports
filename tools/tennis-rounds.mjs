@@ -7,13 +7,13 @@
 //   Main round = 1 + max(main-draw wins of the two players): 1 = R1, 2 = R2, 3 = QF, 4 = SF, 5 = F (32 draw; 48/64 draws shift).
 //   Final = last match of the week's QF+ cluster of a tournament (independent of the result); QF/SF from the chain only.
 // Surprise = favourite lost. z = (fav wins − Σ price) / √Σ p(1−p): < 0 → more surprises than the prices said.
-// Usage: node --env-file=.env tools/tennis-rounds.mjs [from=2026-09-03]
+// Usage: node --env-file=.env tools/tennis-rounds.mjs [from=2026-09-03] [--roi]
 import { sql, closeDb } from '../lib/db.mjs';
 import { isMainTour, tourOf, itfLevel } from '../lib/tennis-strategies.mjs';
 import { tournamentOf } from '../lib/tennis-players.mjs';
 import { nameKey } from '../lib/names.mjs';
 
-const FROM = process.argv[2] ?? '2026-09-03';   // single title shape ("M15 Monastir: A vs B") since 2026-09-03
+const FROM = process.argv.slice(2).find(a => !a.startsWith('--')) ?? '2026-09-03';   // single title shape ("M15 Monastir: A vs B") since 2026-09-03
 const rows = await sql`SELECT slug, tier, title, player_a, player_b, winner, price_a::float pa, start_time, coalesce(void, false) void
   FROM ps_tennis_history WHERE start_time >= ${FROM} AND winner IS NOT NULL ORDER BY start_time`;
 const DAY = 86_400_000;
@@ -83,5 +83,33 @@ console.log(`${matches.length} Spiele ab ${FROM} (ohne Haupttour)`);
 for (const grp of ['alle', 'ITF', 'ITF Herren', 'ITF Damen', 'Chall/125', 'Chall/125 Herren', 'Chall/125 Damen']) {
   console.log(`\n${grp}`);
   for (const rd of ['Q1', 'Q2+', 1, 2, 3, 4, 5]) { const x = acc[`${grp}|${rd}`]; if (x) console.log(`  ${NAME[rd].padEnd(17)}${fmt(x)}`); }
+}
+
+// --roi (2026-12-09, user: women's paper PnL runs in waves): ITF favourite ROI per round and price band, buying at
+// closing price + 1 ct. Found: women quali +5.0 % (z 4.2), main R1 −0.4 %, R2+ −3.3 % (z −2.1); 0.60–0.70 bad in every round.
+if (process.argv.includes('--roi')) {
+  const band = f => f < 0.6 ? '0.50-0.60' : f < 0.7 ? '0.60-0.70' : f < 0.8 ? '0.70-0.80' : f < 0.9 ? '0.80-0.90' : '0.90+';
+  const RD = m => m.quali ? 'Quali' : m.round === 1 ? 'Hauptfeld R1' : 'ab R2';
+  const roi = {};
+  for (const m of matches) {
+    if (m.level !== 'ITF' || m.r.void || Math.abs(m.r.pa - 0.5) <= 0.005) continue;
+    const favA = m.r.pa >= 0.5, fav = favA ? m.r.pa : 1 - m.r.pa;
+    const won = nameKey(m.r.winner) === nameKey(favA ? m.r.player_a : m.r.player_b) ? 1 : 0;
+    const g = m.g === 'wta' ? 'Damen' : 'Herren';
+    const keys = [`${g}|${RD(m)}|alle`, `${g}|${RD(m)}|${band(fav)}`];
+    if (fav >= 0.6 && fav < 0.85) keys.push(`${g}|${RD(m)}|0.60-0.85 (A)`);
+    for (const k of keys) {
+      const x = roi[k] ??= { n: 0, w: 0, sp: 0, sv: 0, c: 0 };
+      x.n++; x.w += won; x.sp += fav; x.sv += fav * (1 - fav); x.c += Math.min(0.99, fav + 0.01);
+    }
+  }
+  for (const g of ['Damen', 'Herren']) for (const rd of ['Quali', 'Hauptfeld R1', 'ab R2']) {
+    console.log(`\nROI ITF ${g} — ${rd}`);
+    for (const b of ['alle', '0.60-0.85 (A)', '0.50-0.60', '0.60-0.70', '0.70-0.80', '0.80-0.90', '0.90+']) {
+      const x = roi[`${g}|${rd}|${b}`]; if (!x) continue;
+      console.log(`  ${b.padEnd(15)}${String(x.n).padStart(6)}  Treffer ${(100 * x.w / x.n).toFixed(1)} % erw ${(100 * x.sp / x.n).toFixed(1)} %` +
+        `  z ${((x.w - x.sp) / Math.sqrt(x.sv)).toFixed(1).padStart(5)}  ROI(1ct) ${(100 * (x.w - x.c) / x.c).toFixed(1).padStart(5)} %`);
+    }
+  }
 }
 await closeDb();
