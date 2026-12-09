@@ -5,6 +5,7 @@ process.loadEnvFile(new URL('../../.env', import.meta.url).pathname);
 const HUB = process.env.BROWSERHUB_URL, KEY = process.env.BROWSERHUB_KEY;
 const B = 'https://vpsone.abf24.net/dashboard/';
 const out = process.argv[2];
+if (!out) { console.error('Usage: node dashboard/test/hub-screens.mjs <outdir>'); process.exit(1); }
 const r = await fetch(`${HUB}/sessions`, { method: 'POST', headers: { Authorization: `Bearer ${KEY}` }, signal: AbortSignal.timeout(20000) });
 if (!r.ok) { console.error('session failed: HTTP', r.status); process.exit(1); }
 const { sessionId, wsEndpoint } = await r.json();
