@@ -55,6 +55,7 @@ export async function run({ log = console.log } = {}) {
     const due = await sql`
       SELECT match_id, kickoff FROM ps_football_fixtures
       WHERE kickoff > now() + interval '30 minutes' AND kickoff < now() + make_interval(hours => ${ODDS_WINDOW_H})
+        AND match_id NOT LIKE 'toa:%'
         AND fair_home IS NULL
         AND (odds_at IS NULL OR odds_at < now() - make_interval(hours => ${NO_ODDS_RETRY_H}))
       ORDER BY kickoff LIMIT 150`;
