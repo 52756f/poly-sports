@@ -31,7 +31,7 @@ export async function run({ live = false, log = console.log } = {}) {
       } catch (err) { failed.push(`${t.name}: ${err.message}`); }
     }
     return { results, failed, oopFailed, reloads: reloadCount() };
-  });
+  }, { log });
   if (reloads) log(`Bot-Sperre: Seite ${reloads}× neu geladen`);
   if (failed.length) log(`fehlgeschlagen (${failed.length}): ${failed.slice(0, 5).join(' · ')}`);
   if (oopFailed.length) log(`Spielplan fehlgeschlagen, Auslosung gespeichert (${oopFailed.length}): ${oopFailed.slice(0, 5).join(' · ')}`);

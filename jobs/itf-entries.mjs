@@ -32,7 +32,7 @@ export async function run({ live = false, log = console.log } = {}) {
       catch (err) { failed.push(`${t.tournamentName}: ${err.message}`); }
     }
     return { tournaments, lists, failed, reloads: reloadCount() };
-  });
+  }, { log });
   if (!tournaments.length) throw new Error('ITF-Kalender leer — Seite geändert oder gesperrt?');
   if (reloads) log(`Bot-Sperre: Seite ${reloads}× neu geladen`);
   if (failed.length) log(`Listen fehlgeschlagen (${failed.length}): ${failed.slice(0, 5).join(' · ')}`);
