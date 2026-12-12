@@ -10,7 +10,7 @@ import { parseRankingsText } from '../lib/rankings.mjs';
 import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS } from '../lib/polymarket.mjs';
 import { buildMessage } from '../lib/mail.mjs';
 import { bandOf, roundClass, kellyFraction, buildSegments, segmentFor, simulateKelly, KELLY } from '../lib/kelly.mjs';
-import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, parseDrawsheet, parseOrderOfPlay, drawMatcher, tourNorm } from '../lib/itf.mjs';
+import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, parseDrawsheet, parseOrderOfPlay, drawMatcher, tourNorm, drawsFetchOrder, qualiDone } from '../lib/itf.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
 const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, ...c });
@@ -402,4 +402,21 @@ test('kelly: segments from history, z gate, round fallback, out-of-sample simula
   assert.ok(b1.stake > 0 && b1.stake <= 50.01);                       // capped at 5 % of 1000
   assert.ok(Math.abs(sim.end - (1000 + b1.pnl)) < 0.01);
   assert.equal(simulateKelly(buys, segs, { ...KELLY, start: 10 }).skipped.tooSmall, 1);   // 10 $ → under 5 shares
+});
+
+test('itf-draws: incomplete draws first, then newest; complete quali is skipped', () => {
+  const tours = [
+    { tournament_key: 'old-a', draws: 'QM', start_date: '2026-12-07' },
+    { tournament_key: 'new-b', draws: '', start_date: '2026-12-14' },
+    { tournament_key: 'old-b', draws: 'QM', start_date: '2026-12-07' },
+    { tournament_key: 'mid-q', draws: 'Q', start_date: '2026-12-07' },
+    { tournament_key: 'new-a', draws: 'QM', start_date: '2026-12-14' },
+  ];
+  assert.deepEqual(drawsFetchOrder(tours).map(t => t.tournament_key), ['new-b', 'mid-q', 'new-a', 'old-a', 'old-b']);
+  assert.equal(tours[0].tournament_key, 'old-a');                                  // input not changed
+  assert.equal(qualiDone({ q_rows: '24', q_open: '0', q_last: '4' }), true);
+  assert.equal(qualiDone({ q_rows: '24', q_open: '1', q_last: '4' }), false);       // a match still open
+  assert.equal(qualiDone({ q_rows: '16', q_open: '0', q_last: '0' }), false);       // last round not reached yet
+  assert.equal(qualiDone({ q_rows: '0', q_open: '0', q_last: '0' }), false);        // nothing stored
+  assert.equal(qualiDone({ q_rows: null, q_open: null, q_last: null }), false);
 });

@@ -157,6 +157,7 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
     - covers tournaments starting between today −8 and +3 that are not `draws_done`: both draws plus the order of play from yesterday to tomorrow
     - a tournament is `draws_done` once its main-draw final is decided, it is cancelled, or it ended more than 3 days ago
     - quali draws are published before the main draw, so the filters are asked again until both are known
+    - **bot challenge budget (2026-12-12):** every run hit 7–8 of the max 8 page reloads (~200 calls); at 8 the rest failed — the next week's tournaments, which came last. Now `drawsFetchOrder` (lib/itf.mjs) puts tournaments without both draws first, then newest; a stored quali that is complete (`qualiDone`: last quali round stored, no open row) is not fetched again (`skip: ['Q']`). Dry run: 1 reload, 0 failed, 36/36 (before: 8 reloads, 17 failed).
   - Backfill: `node --env-file=.env tools/itf-draws-backfill.mjs [--from=2026-08-31] [--to=…] [--dry-run]`. It goes week by week (calendar, then draws, no order of play), is resumable and saves each tournament on its own. Log: /mnt/abf24/logs/vps-debian13/itf-draws-backfill.log.
   - Matching a Polymarket match to its draw match (`drawMatcher`):
     - same tournament name (`tourNorm`: no accents, no "(CANCELLED)")

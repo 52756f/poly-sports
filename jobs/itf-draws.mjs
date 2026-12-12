@@ -3,23 +3,29 @@
 // ITF match (Q1…Q3, R1, R2, QF, SF, F) instead of guessing it from results. Tournaments come from ps_itf_tournaments
 // (job itf-entries). Read-only towards ITF (one browser_hub session, 4 s between calls). DRY: DB changes rolled back.
 import { sql } from '../lib/db.mjs';
-import { withItfSite } from '../lib/itf.mjs';
+import { withItfSite, drawsFetchOrder, qualiDone } from '../lib/itf.mjs';
 import { fetchTournamentDraws, saveTournamentDraws, assignRounds } from '../lib/itf-draws.mjs';
 
 class DryRollback extends Error {}
 
 export async function run({ live = false, log = console.log } = {}) {
   // this week's tournaments (quali may start on the Friday before), not finished ones
-  const tours = await sql`SELECT * FROM ps_itf_tournaments
-    WHERE NOT draws_done AND start_date BETWEEN current_date - 8 AND current_date + 3 ORDER BY start_date, tournament_key`;
+  // + stored quali stats: a complete quali draw is not fetched again (saves calls against the bot challenge)
+  const tours = drawsFetchOrder(await sql`SELECT t.*, q.q_rows, q.q_open, q.q_last FROM ps_itf_tournaments t
+    LEFT JOIN LATERAL (SELECT count(*) q_rows, count(*) FILTER (WHERE winner IS NULL) q_open,
+        count(*) FILTER (WHERE round_no = rounds_total) q_last
+      FROM ps_itf_draw_matches m WHERE m.tournament_key = t.tournament_key AND m.draw = 'Q') q ON true
+    WHERE NOT t.draws_done AND t.start_date BETWEEN current_date - 8 AND current_date + 3`);
   if (!tours.length) return 'keine laufenden ITF-Turniere in ps_itf_tournaments (läuft itf-entries?)';
-  log(`${tours.length} Turniere: ${tours.filter(t => t.circuit === 'WT').length} Damen, ${tours.filter(t => t.circuit === 'MT').length} Herren`);
+  const qDone = tours.filter(qualiDone).length;
+  log(`${tours.length} Turniere: ${tours.filter(t => t.circuit === 'WT').length} Damen, ${tours.filter(t => t.circuit === 'MT').length} Herren` +
+    `, ${tours.filter(t => t.draws !== 'QM').length} ohne vollständige Auslosung zuerst${qDone ? `, Quali fertig (nicht neu geholt): ${qDone}` : ''}`);
 
   const { results, failed, oopFailed, reloads } = await withItfSite(async (get, reloadCount) => {
     const results = [], failed = [], oopFailed = [];
     for (const t of tours) {
       try {
-        const r = await fetchTournamentDraws(get, t, { oop: 'near' });
+        const r = await fetchTournamentDraws(get, t, { oop: 'near', skip: qualiDone(t) ? ['Q'] : [] });
         results.push([t, r]);
         if (r.oopError) oopFailed.push(`${t.name}: ${r.oopError}`);
       } catch (err) { failed.push(`${t.name}: ${err.message}`); }
