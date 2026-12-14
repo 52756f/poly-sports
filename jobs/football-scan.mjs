@@ -1,7 +1,7 @@
 // football-scan — upcoming football matches on Polymarket (3 Yes/No markets: home win, draw, away win) → BUY/SKIP → ps_signals.
 // Strategy A (market favourite): team with the highest price, ask 0.50–0.80 (past real trades: 0.50–0.70 band hit 72 % at Ø 0.58).
 // Strategy B (bookmaker edge): vig-free probability from Pinnacle (else Betfair exchange, else average; ps_football_fixtures,
-//   filled by football-odds) minus Polymarket ask ≥ 0.02 (paper mode; was 0.04 until 2026-12-05), favourite only.
+//   filled by football-odds) minus Polymarket ask ≥ 0.04, favourite only.
 // Strategy L (user 2026-12-07, paper): A, but only in leagues where favourites beat the Pinnacle closing fair price since 2015
 //   (leagues: lib/football-strategies.mjs). Tag added to A ("A+L", "A+B+L").
 // Hard rules (poly-hub-v1): never the draw, never the underdog, pre-game only (≥ 30 min), spread ≤ 0.03, ≥ 5 shares at the ask,
@@ -14,7 +14,7 @@ import { isLLeague } from '../lib/football-strategies.mjs';
 export const CONFIG = {
   minLeadMin: 30, horizonH: 12,   // user rule: only matches within 12 h
   aMin: 0.50, aMax: 0.80,
-  bMinEdge: 0.02,          // paper mode: lowered from 0.04 on 2026-12-05 (Polymarket tracks Pinnacle within ~1 cent)
+  bMinEdge: 0.04,          // reset to 0.04 on 2026-12-14 (0.02 since 2026-12-05 gave 2/8 = 25 % hit rate)
   bMin: 0.40, bMax: 0.85,
   maxSpread: 0.03, minDepth: 5,
   maxOddsAgeH: 13,         // odds are fetched once per match within 12 h of kickoff
