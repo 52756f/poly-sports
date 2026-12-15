@@ -179,6 +179,7 @@ Charts: cyan, green, amber, pink, violet — no plain blue (it disappears on nav
   - The labels say "ab 09.12. nur ITF". Older Challenger buys keep their tags.
   - Unit test: on a Challenger/WTA 125 match only Z fires. First dry run: A 71 → 47 signals.
   - Live, if it ever comes: ITF only.
+  - **Warum kein Edge, 2026-12-15 (`docs/wta125-parity-2026-12-15.md`):** WTA125 hat strukturell weniger klare Favoriten als ITF (22 % vs. 34 % Preis >=0.80) und einen Brier-Score fast auf Hoehe von Tour ATP — der Markt selbst trifft dort schlechter, das Feld ist ausgeglichener. Auch gepoolt (normalisiert ueber die Baender) bleibt Favoriten 0.60-0.90 bei z=-1.8, knapp unter signifikant. Kandidat fuer spaetere Re-Pruefung, keine Aenderung.
 - **Women: quali vs main draw (2026-12-09, user: "gute Erkenntnisse, vormerken und weiter verfolgen"; details + open follow-ups in `docs/tennis-damen-runden-2026-12-09.md`):**
   - The women's paper PnL runs in waves with the tournament week: Sun/Mon +21 $, Tue–Sat −21 $. Buys with both ranks known lost −36 $; buys with no rank won +27 $ (z +2.3).
   - History (`tools/tennis-rounds.mjs --roi`, ITF women, 1 ct): quali favourites +5.0 % (z 4.2), main R1 −0.4 %, R2+ −3.3 % (z −2.1). The 0.60–0.70 band is weak in every round (R1 −7.7 %). Men: quali +4.9 %, main draw ≈ 0.
