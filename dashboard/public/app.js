@@ -346,7 +346,7 @@ const pages = {
     dataTable('players-table', {
       title: q.length >= 2 ? `Suche „${q}“` : 'Spieler der nächsten Tennis-Spiele', rows: d.players, pageSize: 25, defaultSort: 'name',
       columns: [
-        { key: 'name', label: 'Spieler', render: r => `${playerLink(r.name, r.player_key)}${r.has_info ? ' <i data-lucide="file-text" class="w-3.5 h-3.5 inline text-accent" title="Steckbrief vorhanden"></i>' : ''}` },
+        { key: 'name', label: 'Spieler', render: r => `<span class="inline-flex items-center gap-1.5"><span class="inline-block w-5 text-center" title="${r.country ? esc(r.country) : ''}">${countryFlag(r.country)}</span>${playerLink(r.name, r.player_key)}${r.has_info ? ' <i data-lucide="file-text" class="w-3.5 h-3.5 inline text-accent" title="Steckbrief vorhanden"></i>' : ''}</span>` },
         { key: 'gender', label: '', render: r => r.gender === 'w' ? 'Damen' : r.gender === 'm' ? 'Herren' : '' },
         { key: 'matches', label: 'Bilanz', align: 'right', render: r => r.matches || r.voids ? `${r.wins}–${r.losses}${r.voids ? ` <span class="text-muted">(${r.voids} abgesagt)</span>` : ''}` : '<span class="text-muted">keine Spiele</span>', sortValue: r => r.matches },
         { key: 'rate', label: 'Quote', align: 'right', render: r => r.matches ? fmt.pct(r.wins / r.matches) : '—', sortValue: r => r.matches ? r.wins / r.matches : -1 },
@@ -895,6 +895,27 @@ document.addEventListener('keydown', e => {
 // ── Tennis players: links, form chips, Steckbrief panel ──────────────────────
 fmt.day = v => v ? new Date(v).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: '2-digit' }) : '—';
 const SURFACES = ['Hart', 'Hart (Halle)', 'Sand', 'Sand (Halle)', 'Rasen', 'Teppich'];   // = lib/tennis-players.mjs
+// Land (ps_tennis_player_info.country, englische Namen aus Wikidata) → Flaggen-Emoji. Unbekanntes Land = kein Symbol.
+const COUNTRY_ISO = {
+  USA: 'US', 'United Kingdom': 'GB', 'Great Britain': 'GB', 'Czech Republic': 'CZ', Russia: 'RU', Spain: 'ES', France: 'FR',
+  China: 'CN', Italy: 'IT', Italia: 'IT', Japan: 'JP', Australia: 'AU', Poland: 'PL', Ukraine: 'UA', Argentina: 'AR',
+  Germany: 'DE', Belarus: 'BY', Turkey: 'TR', Austria: 'AT', Switzerland: 'CH', Slovenia: 'SI', Slovakia: 'SK', Belgium: 'BE',
+  Canada: 'CA', Hungary: 'HU', Serbia: 'RS', Greece: 'GR', Croatia: 'HR', Kazakhstan: 'KZ', Latvia: 'LV', Thailand: 'TH',
+  Bulgaria: 'BG', Colombia: 'CO', Indonesia: 'ID', Mexico: 'MX', Mexiko: 'MX', Brazil: 'BR', Brasil: 'BR', Netherlands: 'NL',
+  Georgia: 'GE', Portugal: 'PT', Philippines: 'PH', Taiwan: 'TW', India: 'IN', Morocco: 'MA', 'South Korea': 'KR', Sweden: 'SE',
+  Egypt: 'EG', Chile: 'CL', Malta: 'MT', Andorra: 'AD', Denmark: 'DK', 'Kingdom of Denmark': 'DK', Lithuania: 'LT',
+  'North Macedonia': 'MK', Estonia: 'EE', 'Chinese Taipei': 'TW', 'Hong Kong': 'HK', Cyprus: 'CY', Finland: 'FI', Norway: 'NO',
+  'Bosnia and Herzegovina': 'BA', Burundi: 'BI', Ecuador: 'EC', Kenya: 'KE', Montenegro: 'ME', Romania: 'RO', Bolivia: 'BO',
+  'Antigua and Barbuda': 'AG', Armenia: 'AM', Barbados: 'BB', Botswana: 'BW', 'Dominican Republic': 'DO', Ghana: 'GH',
+  Iran: 'IR', Ireland: 'IE', Israel: 'IL', 'Ivory Coast': 'CI', Jamaica: 'JM', Jordan: 'JO', Kuwait: 'KW', Luxembourg: 'LU',
+  Moldova: 'MD', Monaco: 'MC', Namibia: 'NA', Nepal: 'NP', 'New Zealand': 'NZ', Pakistan: 'PK', 'Papua New Guinea': 'PG',
+  Paraguay: 'PY', Peru: 'PE', Qatar: 'QA', Singapore: 'SG', 'South Africa': 'ZA', 'The Bahamas': 'BS', Tunisia: 'TN',
+  Uruguay: 'UY', Uzbekistan: 'UZ', Venezuela: 'VE', Zimbabwe: 'ZW',
+};
+const countryFlag = country => {
+  const iso = COUNTRY_ISO[country];
+  return iso ? [...iso].map(c => String.fromCodePoint(127397 + c.charCodeAt(0))).join('') : '';
+};
 const playerLink = (name, key) => `<button class="text-ink hover:text-accent underline decoration-dotted underline-offset-2" data-player="${esc(key || '')}" data-player-name="${esc(name)}">${esc(name)}</button>`;
 function tennisMatchCell(r) {
   if (!r.player_a || !r.player_b) return `<span class="text-ink">${esc(r.match)}</span>`;
@@ -940,7 +961,7 @@ function closePlayer() {
 function renderPlayer(d) {
   playerOpen = { key: d.key, name: d.name, data: d };
   const p = d.stats, i = d.info || {};
-  $('#player-name').textContent = d.name;
+  $('#player-name').textContent = (countryFlag(i.country) ? countryFlag(i.country) + ' ' : '') + d.name;
   $('#player-sub').textContent = [p?.gender === 'w' ? 'Damen' : p?.gender === 'm' ? 'Herren' : null, p?.rank ? `Rang ${p.rank} (${p.rank_source})` : 'kein Ranking',
     i.country, i.born ? `Jg. ${i.born}` : null].filter(Boolean).join(' · ');
   const mini = (label, value, sub, cls = 'text-ink') => `<div class="card p-4"><div class="text-xs text-muted">${label}</div><div class="mt-1 text-xl font-bold num ${cls}">${value}</div><div class="text-xs text-muted mt-1">${sub}</div></div>`;

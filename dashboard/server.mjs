@@ -504,7 +504,7 @@ const api = {
   'GET /api/players': async (req, url) => {
     const q = String(url.searchParams.get('q') || '').trim().slice(0, 60);
     const cols = db`p.player_key, p.name, p.gender, p.matches, p.wins, p.losses, p.voids, p.exp_wins, p.priced, p.form, p.streak,
-      p.last_match, p.levels, p.rank, p.rank_source, (i.player_key IS NOT NULL) AS has_info`;
+      p.last_match, p.levels, p.rank, p.rank_source, i.country, (i.player_key IS NOT NULL) AS has_info`;
     let rows;
     if (q) {
       const like = `%${q.replace(/[%_\\]/g, m => '\\' + m)}%`;
