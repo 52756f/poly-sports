@@ -365,6 +365,8 @@ test('itf draws: Polymarket match → draw match (tournament, week window, names
 
 test('kelly: bands, round classes, fraction', () => {
   assert.equal(bandOf(0.5), '0.50–0.60'); assert.equal(bandOf(0.7), '0.70–0.80'); assert.equal(bandOf(0.49), null);
+  assert.equal(bandOf(0.85), '0.80–0.90');
+  assert.equal(bandOf(0.90), null); assert.equal(bandOf(0.95), null); assert.equal(bandOf(0.999), null);   // excluded: Kelly f*=edge/(1-q) too leveraged there
   // early quali = before the last quali round; last quali round (Q2 of 2, Q3 of 3) has no measured edge
   assert.deepEqual([['Q1', 2], ['Q2', 2], ['Q2', 3], ['Q3', 3], ['Q1', null], ['R1', 5], ['R2', 5], ['QF', 5], ['F', 5], [null, null]]
     .map(([r, t]) => roundClass(r, t)), ['Q', 'QL', 'Q', 'QL', null, 'R1', 'R2+', 'R2+', 'R2+', null]);
