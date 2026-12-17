@@ -11,6 +11,7 @@ import { categoryFromText, retryDelayMs, rateLimitOutcome, DATA_API_MAX_SKIP_MS 
 import { buildMessage } from '../lib/mail.mjs';
 import { bandOf, roundClass, kellyFraction, buildSegments, segmentFor, simulateKelly, KELLY } from '../lib/kelly.mjs';
 import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, parseDrawsheet, parseOrderOfPlay, drawMatcher, tourNorm, drawsFetchOrder, qualiDone } from '../lib/itf.mjs';
+import { signalStats } from '../lib/signal-stats.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
 const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, surface: null, ...c });
@@ -285,6 +286,20 @@ test('tennis H: ITF favourite 0.60–0.85 only on indoor hard ("Hart (Halle)")',
   assert.equal(ok('H', { tier: 'itf', ask: 0.70, surface: 'Hart' }), false, 'outdoor hard has no edge');
   assert.equal(ok('H', { tier: 'itf', ask: 0.70, surface: null }), false, 'no surface known → no H');
   assert.equal(ok('H', { tier: 'atp', ask: 0.70, surface: 'Hart (Halle)' }), false, 'Challenger / WTA 125 not');
+});
+
+test('tennis: retired strategies (B, E) have no own row in Herren/Damen, but still count in "Alle Kaufsignale"', () => {
+  const row = (id, strategy, result) => ({ id, strategy, result, tier: 'itf', pm_price: '0.70', match: 'M15 Monastir: A vs B',
+    pick: 'A', favourite: 'A', rank_a: 100, rank_b: 400, spread: '0.01', start_time: new Date('2026-12-05'),
+    decided_at: new Date('2026-12-05'), first_seen: new Date('2026-12-05'), resolved_at: new Date('2026-12-06'), itf_round: null, itf_rounds_total: null });
+  const rows = [row(1, 'B', 'win'), row(2, 'E', 'loss'), row(3, 'A', 'win')];
+  const out = signalStats(rows, 'tennis');
+  assert.equal(out.lines.some(l => l.key === 'B'), false);
+  assert.equal(out.lines.some(l => l.key === 'E'), false);
+  assert.equal(out.lines.some(l => l.key === 'A'), true);
+  assert.equal(out.stats.some(s => s.label === S.B.label), false);
+  assert.equal(out.stats.some(s => s.label === S.E.label), false);
+  assert.equal(out.stats.find(s => s.label === 'Alle Kaufsignale').signals, 3);
 });
 
 test('tennis: tournament place and local weekday', () => {
