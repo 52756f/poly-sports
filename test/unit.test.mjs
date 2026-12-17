@@ -13,7 +13,7 @@ import { bandOf, roundClass, kellyFraction, buildSegments, segmentFor, simulateK
 import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, parseDrawsheet, parseOrderOfPlay, drawMatcher, tourNorm, drawsFetchOrder, qualiDone } from '../lib/itf.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
-const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, ...c });
+const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, surface: null, ...c });
 
 test('tennis: main tour is detected, Challenger / WTA 125 / ITF are not', () => {
   for (const t of ['US Open: Sinner vs Alcaraz', 'Rolex Paris Masters: A vs B', 'Swiss Indoors Basel: A vs B',
@@ -275,6 +275,16 @@ test('tennis S: ITF favourite 0.50–0.90 only on local Sunday / Monday', () => 
   assert.equal(ok('S', { tier: 'itf', ask: 0.70, localDow: 'Tue' }), false);
   assert.equal(ok('S', { tier: 'itf', ask: 0.70, localDow: null }), false, 'no timezone → no S');
   assert.equal(ok('S', { tier: 'atp', ask: 0.70, localDow: 'Sun' }), false, 'Challenger / WTA 125 not');
+});
+
+test('tennis H: ITF favourite 0.60–0.85 only on indoor hard ("Hart (Halle)")', () => {
+  assert.equal(ok('H', { tier: 'itf', ask: 0.60, surface: 'Hart (Halle)' }), true);
+  assert.equal(ok('H', { tier: 'itf', ask: 0.85, surface: 'Hart (Halle)' }), true);
+  assert.equal(ok('H', { tier: 'itf', ask: 0.86, surface: 'Hart (Halle)' }), false);
+  assert.equal(ok('H', { tier: 'itf', ask: 0.59, surface: 'Hart (Halle)' }), false);
+  assert.equal(ok('H', { tier: 'itf', ask: 0.70, surface: 'Hart' }), false, 'outdoor hard has no edge');
+  assert.equal(ok('H', { tier: 'itf', ask: 0.70, surface: null }), false, 'no surface known → no H');
+  assert.equal(ok('H', { tier: 'atp', ask: 0.70, surface: 'Hart (Halle)' }), false, 'Challenger / WTA 125 not');
 });
 
 test('tennis: tournament place and local weekday', () => {

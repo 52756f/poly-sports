@@ -78,6 +78,8 @@ export async function run({ live = false, log = console.log } = {}) {
   const manualOf = new Map(manual.map(m => [`${m.tour}:${m.name_key}`, m]));
   // ITF acceptance lists (job itf-entries): ITF / ATP-WTA rank and WTN per player, newest list within 60 days.
   const itf = await entryIndex(sql);
+  // Surface per tournament (strategy H: indoor hard court), same table/key as lib/tennis-players.mjs buildPlayerMatches.
+  const surfaces = new Map((await sql`SELECT tournament, surface FROM ps_tennis_surfaces`).map(r => [r.tournament, r.surface]));
 
   const events = await fetchEvents();
   const active = TENNIS_STRATEGIES.filter(x => !x.retired);
@@ -147,7 +149,8 @@ export async function run({ live = false, log = console.log } = {}) {
     const fs = sides[fav], dog = sides[1 - fav];
     const level = itfLevel(tier, e.title);
     const localDow = localWeekday(tzOf.get(placeOf(tournamentOf(e.title))), start);
-    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank, localDow });
+    const surface = surfaces.get(tournamentOf(e.title)) ?? null;
+    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank, localDow, surface });
     const favOk = ask => ask === null ? [] : active.filter(x => x.ok && x.ok(ctx(ask))).map(x => x.key);
     const probs = exp => { if (!sides[0].rank || !sides[1].rank) return null;
       const [a, b] = [sides[0].rank ** exp, sides[1].rank ** exp]; return [b / (a + b), a / (a + b)]; };
