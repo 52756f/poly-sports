@@ -230,7 +230,6 @@ const signalColumns = (sport) => [
   ] : [{ key: 'pick', label: 'Tipp', render: r => `${esc(r.pick)}${r.pick !== r.favourite ? ' ' + badge('badge-warn', 'nicht Markt-Favorit') : ''}`, text: r => r.pick }]),
   { key: 'model_prob', label: sport === 'football' ? 'Fair' : 'Modell', align: 'right', render: r => fmt.pct(r.model_prob ?? r.fair_prob), sortValue: r => r.model_prob ?? r.fair_prob },
   { key: 'pm_price', label: 'Preis', align: 'right', render: r => fmt.price(r.pm_price) },
-  { key: 'edge', label: 'Vorteil', align: 'right', render: r => `<span class="${tone(r.edge)}">${fmt.signedPct(r.edge)}</span>` },
   { key: 'decision', label: 'Entscheidung', render: r => decisionBadge(r.decision) },
   ...(['tennis', 'football'].includes(sport) ? [
     { key: 'strategy', label: 'Strategie', render: r => esc(r.strategy || '—') },
@@ -897,20 +896,29 @@ fmt.day = v => v ? new Date(v).toLocaleDateString('de-DE', { timeZone: 'Europe/B
 const SURFACES = ['Hart', 'Hart (Halle)', 'Sand', 'Sand (Halle)', 'Rasen', 'Teppich'];   // = lib/tennis-players.mjs
 // Land (ps_tennis_player_info.country, englische Namen aus Wikidata) → Flaggen-Emoji. Unbekanntes Land = kein Symbol.
 const COUNTRY_ISO = {
-  USA: 'US', 'United Kingdom': 'GB', 'Great Britain': 'GB', 'Czech Republic': 'CZ', Russia: 'RU', Spain: 'ES', France: 'FR',
-  China: 'CN', Italy: 'IT', Italia: 'IT', Japan: 'JP', Australia: 'AU', Poland: 'PL', Ukraine: 'UA', Argentina: 'AR',
-  Germany: 'DE', Belarus: 'BY', Turkey: 'TR', Austria: 'AT', Switzerland: 'CH', Slovenia: 'SI', Slovakia: 'SK', Belgium: 'BE',
-  Canada: 'CA', Hungary: 'HU', Serbia: 'RS', Greece: 'GR', Croatia: 'HR', Kazakhstan: 'KZ', Latvia: 'LV', Thailand: 'TH',
-  Bulgaria: 'BG', Colombia: 'CO', Indonesia: 'ID', Mexico: 'MX', Mexiko: 'MX', Brazil: 'BR', Brasil: 'BR', Netherlands: 'NL',
-  Georgia: 'GE', Portugal: 'PT', Philippines: 'PH', Taiwan: 'TW', India: 'IN', Morocco: 'MA', 'South Korea': 'KR', Sweden: 'SE',
-  Egypt: 'EG', Chile: 'CL', Malta: 'MT', Andorra: 'AD', Denmark: 'DK', 'Kingdom of Denmark': 'DK', Lithuania: 'LT',
-  'North Macedonia': 'MK', Estonia: 'EE', 'Chinese Taipei': 'TW', 'Hong Kong': 'HK', Cyprus: 'CY', Finland: 'FI', Norway: 'NO',
-  'Bosnia and Herzegovina': 'BA', Burundi: 'BI', Ecuador: 'EC', Kenya: 'KE', Montenegro: 'ME', Romania: 'RO', Bolivia: 'BO',
-  'Antigua and Barbuda': 'AG', Armenia: 'AM', Barbados: 'BB', Botswana: 'BW', 'Dominican Republic': 'DO', Ghana: 'GH',
-  Iran: 'IR', Ireland: 'IE', Israel: 'IL', 'Ivory Coast': 'CI', Jamaica: 'JM', Jordan: 'JO', Kuwait: 'KW', Luxembourg: 'LU',
-  Moldova: 'MD', Monaco: 'MC', Namibia: 'NA', Nepal: 'NP', 'New Zealand': 'NZ', Pakistan: 'PK', 'Papua New Guinea': 'PG',
-  Paraguay: 'PY', Peru: 'PE', Qatar: 'QA', Singapore: 'SG', 'South Africa': 'ZA', 'The Bahamas': 'BS', Tunisia: 'TN',
-  Uruguay: 'UY', Uzbekistan: 'UZ', Venezuela: 'VE', Zimbabwe: 'ZW',
+  USA: 'US', 'United States': 'US', 'Vereinigte Staaten': 'US', 'United Kingdom': 'GB', 'Great Britain': 'GB', 'Vereinigtes Königreich': 'GB',
+  'Czech Republic': 'CZ', Tschechien: 'CZ', Russia: 'RU', Russland: 'RU', Spain: 'ES', Spanien: 'ES', France: 'FR', Frankreich: 'FR',
+  China: 'CN', Italy: 'IT', Italia: 'IT', Italien: 'IT', Japan: 'JP', Australia: 'AU', Australien: 'AU', Poland: 'PL', Polen: 'PL',
+  Ukraine: 'UA', Argentina: 'AR', Argentinien: 'AR', Germany: 'DE', Deutschland: 'DE', Belarus: 'BY', Weißrussland: 'BY',
+  Turkey: 'TR', Türkei: 'TR', Türkiye: 'TR', Turkiye: 'TR', Austria: 'AT', Österreich: 'AT', Switzerland: 'CH', Schweiz: 'CH',
+  Slovenia: 'SI', Slowenien: 'SI', Slovakia: 'SK', Slowakei: 'SK', Belgium: 'BE', Belgien: 'BE', Canada: 'CA', Kanada: 'CA',
+  Hungary: 'HU', Ungarn: 'HU', Serbia: 'RS', Serbien: 'RS', Greece: 'GR', Griechenland: 'GR', Croatia: 'HR', Kroatien: 'HR',
+  Kazakhstan: 'KZ', Kasachstan: 'KZ', Latvia: 'LV', Lettland: 'LV', Thailand: 'TH', Bulgaria: 'BG', Bulgarien: 'BG',
+  Colombia: 'CO', Kolumbien: 'CO', Indonesia: 'ID', Indonesien: 'ID', Mexico: 'MX', Mexiko: 'MX', Brazil: 'BR', Brasil: 'BR', Brasilien: 'BR',
+  Netherlands: 'NL', Niederlande: 'NL', Georgia: 'GE', Georgien: 'GE', Portugal: 'PT', Philippines: 'PH', Philippinen: 'PH',
+  Taiwan: 'TW', India: 'IN', Indien: 'IN', Morocco: 'MA', Marokko: 'MA', 'South Korea': 'KR', Südkorea: 'KR', Sweden: 'SE', Schweden: 'SE',
+  Egypt: 'EG', Ägypten: 'EG', Chile: 'CL', Malta: 'MT', Andorra: 'AD', Denmark: 'DK', Dänemark: 'DK', 'Kingdom of Denmark': 'DK',
+  Lithuania: 'LT', Litauen: 'LT', 'North Macedonia': 'MK', Nordmazedonien: 'MK', Estonia: 'EE', Estland: 'EE',
+  'Chinese Taipei': 'TW', 'Hong Kong': 'HK', Hongkong: 'HK', Cyprus: 'CY', Zypern: 'CY', Finland: 'FI', Finnland: 'FI', Norway: 'NO', Norwegen: 'NO',
+  'Bosnia and Herzegovina': 'BA', 'Bosnien und Herzegowina': 'BA', Bosnien: 'BA', Burundi: 'BI', Ecuador: 'EC', Kenya: 'KE', Kenia: 'KE',
+  Montenegro: 'ME', Romania: 'RO', Rumänien: 'RO', Bolivia: 'BO', Bolivien: 'BO', 'Antigua and Barbuda': 'AG', Armenia: 'AM', Armenien: 'AM',
+  Barbados: 'BB', Botswana: 'BW', 'Dominican Republic': 'DO', 'Dominikanische Republik': 'DO', Ghana: 'GH',
+  Iran: 'IR', Ireland: 'IE', Irland: 'IE', Israel: 'IL', 'Ivory Coast': 'CI', Elfenbeinküste: 'CI', Jamaica: 'JM', Jamaika: 'JM',
+  Jordan: 'JO', Jordanien: 'JO', Kuwait: 'KW', Luxembourg: 'LU', Luxemburg: 'LU', Moldova: 'MD', Moldau: 'MD', 'Republik Moldau': 'MD',
+  Monaco: 'MC', Namibia: 'NA', Nepal: 'NP', 'New Zealand': 'NZ', Neuseeland: 'NZ', Pakistan: 'PK', 'Papua New Guinea': 'PG', 'Papua-Neuguinea': 'PG',
+  Paraguay: 'PY', Peru: 'PE', Qatar: 'QA', Katar: 'QA', Singapore: 'SG', Singapur: 'SG', 'South Africa': 'ZA', Südafrika: 'ZA',
+  'The Bahamas': 'BS', Bahamas: 'BS', Tunisia: 'TN', Tunesien: 'TN', Uruguay: 'UY', Uzbekistan: 'UZ', Usbekistan: 'UZ',
+  Venezuela: 'VE', Zimbabwe: 'ZW', Simbabwe: 'ZW',
 };
 const countryFlag = country => {
   const iso = COUNTRY_ISO[country];
@@ -987,6 +995,10 @@ function renderPlayer(d) {
       ${choice('hand', 'Spielhand', i.hand, ['rechts', 'links'])}${choice('backhand', 'Rückhand', i.backhand, ['beidhändig', 'einhändig'])}
       ${choice('surface', 'Lieblingsbelag', i.surface, SURFACES)}${field('status', 'Status / Verletzung', i.status, 'maxlength="200" placeholder="z. B. Knie, seit 11/2026"')}
     </div>
+    <div class="flex flex-wrap items-center gap-3 text-sm">
+      <label class="inline-flex items-center gap-2"><input type="checkbox" data-info-blacklist${i.blacklisted ? ' checked' : ''}><span class="text-muted">Gesperrt für den Scanner (Blacklist)</span></label>
+      <input class="input flex-1 min-w-48" data-info="blacklist_reason" value="${esc(i.blacklist_reason ?? '')}" maxlength="300" placeholder="Grund, z. B. zu alt, zu viele Walkover">
+    </div>
     ${rankBlock(p, d)}
     <label class="text-sm space-y-1 block"><span class="text-muted">Notizen</span><textarea class="input w-full" rows="3" data-info="notes" maxlength="4000">${esc(i.notes ?? '')}</textarea></label>
     <div class="space-y-2"><div class="text-sm text-muted">Eigene Felder</div><div id="player-extra" class="space-y-2">${extra}</div>
@@ -1045,6 +1057,7 @@ async function savePlayerInfo() {
   const v = k => $(`#player-body [data-info="${k}"]`)?.value ?? '';
   const body = { key: playerOpen.key, name: playerOpen.name, country: v('country'), born: v('born').trim(), hand: v('hand'), backhand: v('backhand'),
     surface: v('surface'), status: v('status'), notes: v('notes'),
+    blacklisted: $('#player-body [data-info-blacklist]')?.checked ?? false, blacklist_reason: v('blacklist_reason'),
     extra: $$('#player-extra [data-extra-row]').map(r => ({ k: $('[data-extra-k]', r).value, v: $('[data-extra-v]', r).value })) };
   playerMsg('Speichert …', 'text-muted');
   try {

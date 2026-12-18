@@ -2,7 +2,7 @@
 // Run: node --test test/        (also part of /check)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES, DECIDE_WITHIN_H, placeOf, localWeekday } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, isMainTour, tourOf, itfLevel, modelPriceOk, strategyKeys, ITF_DOG_DEATH_ZONES, DECIDE_WITHIN_H, placeOf, localWeekday, blacklistReason } from '../lib/tennis-strategies.mjs';
 import { nameKey, rankIndex } from '../lib/names.mjs';
 import { normTeam, teamsMatch } from '../lib/teams.mjs';
 import { isLLeague } from '../lib/football-strategies.mjs';
@@ -33,6 +33,14 @@ test('tennis: tourOf gives the gender pool', () => {
   assert.equal(tourOf('itf', 'W15 Antalya: A vs B'), 'wta');
   assert.equal(tourOf('itf', 'Something else'), null);
   assert.equal(tourOf('wta', 'Courmayeur: A vs B'), 'wta');
+});
+
+test('tennis: blacklistReason skips a listed player, nameKey-matched', () => {
+  const blacklist = new Map([['dragos madaras nicolae', 'altersbedingt unzuverlaessig trotz gutem Rang']]);
+  assert.equal(blacklistReason(blacklist, 'Dragos Nicolae Madaras'), 'altersbedingt unzuverlaessig trotz gutem Rang');
+  assert.equal(blacklistReason(blacklist, 'dragos   madaras  nicolae'), 'altersbedingt unzuverlaessig trotz gutem Rang');
+  assert.equal(blacklistReason(blacklist, 'Someone Else'), null);
+  assert.equal(blacklistReason(new Map(), 'Dragos Nicolae Madaras'), null);
 });
 
 test('tennis: favourite strategy price bands (edges inclusive)', () => {

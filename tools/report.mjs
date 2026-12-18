@@ -122,7 +122,9 @@ async function sportReport(tx, sport, gender) {
   const rows = await tx`SELECT ${tx(STATS_COLUMNS)} FROM ps_signals WHERE sport = ${sport} AND decision = 'BUY' AND dry_run`;
   const first = rows.reduce((m, r) => r.decided_at && (!m || r.decided_at < m) ? r.decided_at : m, null);
   const kellySegs = sport === 'tennis' && first ? await loadKellySegments(tx, first) : null;
-  const st = signalStats(rows, sport, gender, { kellySegs });
+  // Age facet (2026-12-18), same ps_tennis_player_info.born / player_key = nameKey(name) as the dashboard.
+  const ageMap = sport === 'tennis' ? new Map((await tx`SELECT player_key, born FROM ps_tennis_player_info WHERE born IS NOT NULL`).map(r => [r.player_key, r.born])) : null;
+  const st = signalStats(rows, sport, gender, { kellySegs, ageMap });
   paperReport(st, st.decided);
   if (st.kelly) kellyReport(st.kelly, st.decided);
   await upcoming(tx, sport, gender);

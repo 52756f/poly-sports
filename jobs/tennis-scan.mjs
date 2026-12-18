@@ -10,7 +10,7 @@
 import { sleep } from '../lib/polymarket.mjs';
 import { sql } from '../lib/db.mjs';
 import { rankIndex, nameKey } from '../lib/names.mjs';
-import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS, DECIDE_WITHIN_H, placeOf, localWeekday } from '../lib/tennis-strategies.mjs';
+import { TENNIS_STRATEGIES, modelPriceOk, isMainTour, tourOf, itfLevel, MANUAL_RANK_DAYS, DECIDE_WITHIN_H, placeOf, localWeekday, blacklistReason } from '../lib/tennis-strategies.mjs';
 import { tournamentOf } from '../lib/tennis-players.mjs';
 import { timezoneMap, fillTimezones } from '../lib/tournament-tz.mjs';
 import { entryIndex, pickScale } from '../lib/itf.mjs';
@@ -80,6 +80,9 @@ export async function run({ live = false, log = console.log } = {}) {
   const itf = await entryIndex(sql);
   // Surface per tournament (strategy H: indoor hard court), same table/key as lib/tennis-players.mjs buildPlayerMatches.
   const surfaces = new Map((await sql`SELECT tournament, surface FROM ps_tennis_surfaces`).map(r => [r.tournament, r.surface]));
+  // Hand-kept player blacklist (user 2026-12-18), see lib/tennis-strategies.mjs blacklistReason.
+  const blacklist = new Map((await sql`SELECT player_key, blacklist_reason FROM ps_tennis_player_info WHERE blacklisted`)
+    .map(r => [r.player_key, r.blacklist_reason]));
 
   const events = await fetchEvents();
   const active = TENNIS_STRATEGIES.filter(x => !x.retired);
@@ -100,7 +103,7 @@ export async function run({ live = false, log = console.log } = {}) {
       tzOf = await timezoneMap();
     } catch (err) { log(`Zeitzonen-Suche fehlgeschlagen (S kauft dort nicht): ${err.message}`); }
   }
-  const stats = { matches: 0, buys: 0, by: Object.fromEntries(active.map(x => [x.key, 0])), noRank: 0, books: 0, waiting: 0, tour: 0, itfList: 0 };
+  const stats = { matches: 0, buys: 0, by: Object.fromEntries(active.map(x => [x.key, 0])), noRank: 0, books: 0, waiting: 0, tour: 0, itfList: 0, blacklisted: 0 };
   for (const e of events) {
     const tier = tierOf(e.slug);
     if (!tier) continue;                                       // UTR and others
@@ -158,10 +161,14 @@ export async function run({ live = false, log = console.log } = {}) {
     const mOkAt = (st, ask) => { const P = probs(st.model.exponent);
       return !!P && ask !== null && P[fav] - ask >= C.bMinEdge && ask >= C.bMin && ask <= C.bMax && modelPriceOk(st, tier, ask); };
     const pick = fav;
+    const blReason = blacklistReason(blacklist, fs.name);
     const waiting = start - now > DECIDE_WITHIN_H * 3_600_000;
-    const keys = waiting ? [] : [...favOk(fs.ask), ...modelStrats.filter(st => mOkAt(st, fs.ask)).map(st => st.key)];
+    const keys = waiting || blReason ? [] : [...favOk(fs.ask), ...modelStrats.filter(st => mOkAt(st, fs.ask)).map(st => st.key)];
     let decision = 'SKIP', strategy = null, reason;
-    if (waiting) {
+    if (blReason) {
+      stats.blacklisted++;
+      reason = `Spieler gesperrt: ${blReason}`;
+    } else if (waiting) {
       stats.waiting++;
       reason = `wartet: Entscheidung erst ab ${DECIDE_WITHIN_H} h vor Start`;
     } else if (!keys.length) {
@@ -218,5 +225,6 @@ export async function run({ live = false, log = console.log } = {}) {
   return `Test: ${stats.matches} Spiele geprüft, ${stats.buys} Kaufsignale (${Object.entries(stats.by).map(([k, n]) => `${k} ${n}`).join(', ')})` +
     (stats.tour ? `, ${stats.tour} ATP/WTA-Tour übersprungen` : '') +
     (stats.waiting ? `, ${stats.waiting} warten (> ${DECIDE_WITHIN_H} h bis Start)` : '') +
+    (stats.blacklisted ? `, ${stats.blacklisted} Spieler gesperrt` : '') +
     (stats.noRank ? `, ${stats.noRank} ohne Rangliste` : '') + (stats.itfList ? `, ${stats.itfList} mit Rang aus ITF-Liste` : '') + (haveRanks ? '' : ', Ranglisten fehlen (nur Strategie A)');
 }

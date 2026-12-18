@@ -308,7 +308,11 @@ const api = {
     // Kelly segments from history before the first paper buy (out of sample), cached 1 h
     const first = rows.reduce((m, r) => r.decided_at && (!m || r.decided_at < m) ? r.decided_at : m, null);
     const kellySegs = sport === 'tennis' && first ? await loadKellySegments(db, first) : null;
-    return signalStats(rows, sport, gender, { kellySegs });
+    // Surface facet (2026-12-17): tournament → surface, same join key as tennis-scan/tennis-players.
+    const surfaceMap = sport === 'tennis' ? new Map((await db`SELECT tournament, surface FROM ps_tennis_surfaces`).map(r => [r.tournament, r.surface])) : null;
+    // Age facet (2026-12-18): player_key is nameKey(name) already (migration 027), matched the same way in signalFacets.
+    const ageMap = sport === 'tennis' ? new Map((await db`SELECT player_key, born FROM ps_tennis_player_info WHERE born IS NOT NULL`).map(r => [r.player_key, r.born])) : null;
+    return signalStats(rows, sport, gender, { kellySegs, surfaceMap, ageMap });
   },
 
   'GET /api/signals': async (req, url) => {
@@ -599,10 +603,12 @@ const api = {
       .map(e => ({ k: String(e?.k ?? '').trim().slice(0, 40), v: String(e?.v ?? '').trim().slice(0, 300) })).filter(e => e.k || e.v);
     const row = { player_key: key, name, country: txt(b.country, 60), born, hand: txt(b.hand, 20), backhand: txt(b.backhand, 20),
       surface: txt(b.surface, 40), status: txt(b.status, 200), notes: txt(b.notes, 4000), extra: db.json(extra),
+      blacklisted: !!b.blacklisted, blacklist_reason: txt(b.blacklist_reason, 300),
       updated_at: new Date(), updated_by: req.clientIp ?? null };
     await db`INSERT INTO ps_tennis_player_info ${db(row)} ON CONFLICT (player_key) DO UPDATE SET
       name = EXCLUDED.name, country = EXCLUDED.country, born = EXCLUDED.born, hand = EXCLUDED.hand, backhand = EXCLUDED.backhand,
       surface = EXCLUDED.surface, status = EXCLUDED.status, notes = EXCLUDED.notes, extra = EXCLUDED.extra,
+      blacklisted = EXCLUDED.blacklisted, blacklist_reason = EXCLUDED.blacklist_reason,
       updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`;
     log('INFO', `player info ${name} saved from ${req.clientIp}`);
     return { ok: true };
