@@ -315,6 +315,34 @@ const api = {
     return signalStats(rows, sport, gender, { kellySegs, surfaceMap, ageMap });
   },
 
+  // Strategy I (women's ITF favourite 0.75–0.85, age ≤ 25, user 2026-12-18): own page, paper-mode only —
+  // reuses the existing ps_signals/signals-resolve lifecycle (no new order/redeem simulation code, see the
+  // project memory), plus ps_trading_candidates, which tennis-scan marks on every BUY under this strategy.
+  'GET /api/strategy-i': async () => {
+    const SH = 5;
+    const all = await db`SELECT id, match, pick, tier, pm_price, result, start_time FROM ps_signals
+      WHERE sport = 'tennis' AND dry_run AND decision = 'BUY'`;
+    const rows = all.filter(r => strategyKeys(r.strategy).includes('I'));
+    const pnlOf = r => { const p = N(r.pm_price); return r.result === 'win' ? SH * (1 - p) : r.result === 'loss' ? -SH * p : SH * (0.5 - p); };
+    const done = rows.filter(r => r.result).sort((a, b) => a.start_time - b.start_time);
+    const wins = done.filter(r => r.result === 'win').length, losses = done.filter(r => r.result === 'loss').length;
+    const pnl = done.length ? done.reduce((a, r) => a + pnlOf(r), 0) : null;
+    const avgPrice = done.length ? done.reduce((a, r) => a + N(r.pm_price), 0) / done.length : null;
+    let cum = 0;
+    const timeline = done.map(r => { cum += pnlOf(r); return { t: isoOrNull(r.start_time), pnl: +cum.toFixed(2) }; });
+    const decided = done.slice().reverse().map(r => ({ start: isoOrNull(r.start_time), match: r.match, pick: r.pick,
+      price: N(r.pm_price), result: r.result, pnl: +pnlOf(r).toFixed(2) }));
+    const now = new Date();
+    const pending = rows.filter(r => !r.result && new Date(r.start_time) < now).length;
+    const upcoming = rows.filter(r => !r.result && new Date(r.start_time) >= now).length;
+    const candidates = (await db`SELECT match, pick, price, start_time, status, marked_at FROM ps_trading_candidates
+      WHERE strategy = 'I' ORDER BY marked_at DESC LIMIT 200`)
+      .map(c => ({ ...c, price: N(c.price), start_time: isoOrNull(c.start_time), marked_at: isoOrNull(c.marked_at) }));
+    return { shares: SH, signals: rows.length, resolved: done.length, wins, losses,
+      hit: wins + losses ? wins / (wins + losses) : null, avgPrice, pnl: pnl !== null ? +pnl.toFixed(2) : null,
+      pending, upcoming, timeline, decided, candidates };
+  },
+
   'GET /api/signals': async (req, url) => {
     const sport = url.searchParams.get('sport');
     const gender = sport === 'tennis' ? genderParam(url) : null;
@@ -332,12 +360,15 @@ const api = {
     // Price and value per position: open → bid now (unrealized); resolved → payout per share (win 1, loss 0, void 0.5);
     // exited → exit price. Before, resolved rows showed "—" and looked like missing data (user 2026-12-06).
     const posValue = r => {
-      const unit = r.status === 'open' ? num(r.last_bid)
+      // No bid in the book (e.g. a collapsed bracket) → fall back to the ask so the row is not blank;
+      // bidMissing marks it as ask-only so the UI can say it is not an actual sellable price (user 2026-12-18).
+      const bidMissing = r.status === 'open' && num(r.last_bid) == null && num(r.last_ask) != null;
+      const unit = r.status === 'open' ? (num(r.last_bid) ?? num(r.last_ask))
         : r.result === 'win' ? 1 : r.result === 'loss' ? 0 : r.result === 'void' ? 0.5
         : r.status === 'exited' ? num(r.exit_price) : null;
-      if (unit == null) return { unit_price: null, value: null, upnl: null, final: r.status !== 'open' };
+      if (unit == null) return { unit_price: null, value: null, upnl: null, final: r.status !== 'open', bidMissing: false };
       const value = +(Number(r.shares) * unit).toFixed(4);
-      return { unit_price: unit, value, upnl: +(value - Number(r.cost)).toFixed(4), final: r.status !== 'open' };
+      return { unit_price: unit, value, upnl: +(value - Number(r.cost)).toFixed(4), final: r.status !== 'open', bidMissing };
     };
     const decisions = (await db`SELECT d.city, d.ymd, d.decision, d.reason, d.leader_temp, d.leader_ask, d.metar_phase, d.detail, d.first_at, d.last_at, d.n, d.nowcast_p,
         c.timezone

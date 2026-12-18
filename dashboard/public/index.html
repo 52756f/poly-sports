@@ -44,6 +44,7 @@
       <div class="hidden md:block lg:hidden border-t border-line my-3"></div>
       <a href="#tennis-herren" data-page="tennis-herren" class="nav-item" title="Tennis Herren"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis Herren</span></a>
       <a href="#tennis-damen"  data-page="tennis-damen"  class="nav-item" title="Tennis Damen"><i data-lucide="target" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Tennis Damen</span></a>
+      <a href="#strategy-i" data-page="strategy-i" class="nav-item" title="Strategie I"><i data-lucide="flag" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Strategie I</span></a>
       <a href="#football"  data-page="football"  class="nav-item" title="Fußball"><i data-lucide="goal" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Fußball</span></a>
       <a href="#scalper"   data-page="scalper"   class="nav-item" title="Wetter-Scalper"><i data-lucide="cloud-sun" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Wetter-Scalper</span></a>
       <a href="#politics"  data-page="politics"  class="nav-item hidden" title="Politik"><i data-lucide="landmark" class="w-5 h-5 shrink-0"></i><span class="md:hidden lg:inline">Politik</span></a>
@@ -105,6 +106,15 @@
       <section id="page-tennis-damen" data-title="Tennis Damen" class="page hidden space-y-6">
         <div id="tennis-wta-stats"></div>
         <div id="tennis-wta-table"></div>
+      </section>
+
+      <!-- Strategie I (user 2026-12-18): Damen ITF, Favorit 0.75-0.85, Alter <= 25 — eigene Papiermodus-Seite,
+           kein eigener Order-/Redeem-Code, liest ps_signals + ps_trading_candidates. -->
+      <section id="page-strategy-i" data-title="Strategie I" class="page hidden space-y-6">
+        <div id="strati-kpis" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6"></div>
+        <div id="strati-chart-card"></div>
+        <div id="strati-candidates"></div>
+        <div id="strati-table"></div>
       </section>
 
       <!-- Ranglisten: manual ranks for players missing in the ATP/WTA PDFs (60 days valid) -->

@@ -2,6 +2,7 @@
 // Strategy A (favourite): market favourite priced 0.60–0.85 (favourite-longshot bias seen in Nov 2026 data).
 // More paper strategies (C ITF ratio band, D favourite outside dead zones, E favourite + rank gap): lib/tennis-strategies.mjs.
 // Strategy G (2026-12-06): ITF M15/M25/W15 favourite 0.50–0.60 / 0.70–0.80. B (ranking model on the underdog) retired.
+// Strategy I (2026-12-18): women's ITF favourite 0.75–0.85, age ≤ 25 (any surface) — paper only, no live track record yet.
 // No underdog buys at all (user 2026-12-06: "Außenseiter ist Lotterie"); model strategy F only on the favourite.
 // Decisions only within 8 h before the start (DECIDE_WITHIN_H); earlier the match is listed as waiting.
 // Hard rules: pre-game only (≥ 30 min before start), singles only (no doubles, no UTR), spread ≤ 0.04,
@@ -83,6 +84,9 @@ export async function run({ live = false, log = console.log } = {}) {
   // Hand-kept player blacklist (user 2026-12-18), see lib/tennis-strategies.mjs blacklistReason.
   const blacklist = new Map((await sql`SELECT player_key, blacklist_reason FROM ps_tennis_player_info WHERE blacklisted`)
     .map(r => [r.player_key, r.blacklist_reason]));
+  // Birth year (strategy I: women's ITF favourite age ≤ 25), same nameKey match as the blacklist above.
+  const borns = new Map((await sql`SELECT player_key, born FROM ps_tennis_player_info WHERE born IS NOT NULL`)
+    .map(r => [r.player_key, r.born]));
 
   const events = await fetchEvents();
   const active = TENNIS_STRATEGIES.filter(x => !x.retired);
@@ -153,7 +157,9 @@ export async function run({ live = false, log = console.log } = {}) {
     const level = itfLevel(tier, e.title);
     const localDow = localWeekday(tzOf.get(placeOf(tournamentOf(e.title))), start);
     const surface = surfaces.get(tournamentOf(e.title)) ?? null;
-    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank, localDow, surface });
+    const favBorn = borns.get(nameKey(fs.name));
+    const age = favBorn ? new Date(start).getUTCFullYear() - favBorn : null;
+    const ctx = ask => ({ tier, level, ask, favRank: fs.rank, dogRank: dog.rank, localDow, surface, age });
     const favOk = ask => ask === null ? [] : active.filter(x => x.ok && x.ok(ctx(ask))).map(x => x.key);
     const probs = exp => { if (!sides[0].rank || !sides[1].rank) return null;
       const [a, b] = [sides[0].rank ** exp, sides[1].rank ** exp]; return [b / (a + b), a / (a + b)]; };
@@ -202,7 +208,16 @@ export async function run({ live = false, log = console.log } = {}) {
       spread: p.ask !== null && p.bid !== null ? r3(p.ask - p.bid) : null, depth: p.depth ?? null,
       edge: model && p.ask !== null ? r3(model[pick] - p.ask) : null, strategy, decision, reason, mode: 'DRY', dry_run: true,
     };
-    if (decision === 'BUY') { stats.buys++; for (const k of strategy.split('+')) stats.by[k]++; }
+    if (decision === 'BUY') {
+      stats.buys++; for (const k of strategy.split('+')) stats.by[k]++;
+      // Trading candidates (user 2026-12-18): strategy I is earmarked for an eventual live trial — mark every
+      // BUY here too so the dashboard's "Strategie I" page can show it separately, without touching ps_signals.
+      if (strategy.split('+').includes('I')) {
+        await sql`INSERT INTO ps_trading_candidates (sport, condition_id, strategy, match, pick, price, start_time)
+          VALUES ('tennis', ${m.conditionId}, 'I', ${e.title}, ${p.name}, ${p.ask}, ${new Date(start)})
+          ON CONFLICT (sport, condition_id, strategy) DO NOTHING`;
+      }
+    }
 
     // Once BUY, the entry stays as decided (honest evaluation); later scans only refresh market prices.
     // Model/edge are info only: for a frozen BUY decided before the ranks were known, fill them in later

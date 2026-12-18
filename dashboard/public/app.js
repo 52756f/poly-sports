@@ -293,6 +293,7 @@ const pages = {
   // Tennis split into Herren / Damen (user 2026-12-07): same strategies and layout, filtered by gender on the server.
   'tennis-herren': () => tennisPage('atp', 'Herren'),
   'tennis-damen': () => tennisPage('wta', 'Damen'),
+  'strategy-i': strategyIPage,
 
   // Manual ranks (user 2026-12-06): players of upcoming matches without a rank in the ATP/WTA PDFs; entries count 60 days.
   async rankings() {
@@ -471,9 +472,11 @@ const pages = {
             ? (isNum(r.unit_price) ? `${fmt.price(r.unit_price)}<div class="text-muted text-xs">${r.status === 'exited' ? 'Verkaufspreis' : 'Auszahlung je Anteil'}</div>` : '<span class="text-muted">Auflösung offen</span>')
             : isNum(r.last_bid)
               ? `${fmt.price(r.last_bid)} <span class="text-muted text-xs">Geld · Brief ${fmt.price(r.last_ask)}</span><div class="text-muted text-xs">${fmt.ago(r.last_price_at)}</div>`
-              : '<span class="text-muted">noch kein Kurs</span>' },
+              : isNum(r.last_ask)
+                ? `${fmt.price(r.last_ask)} <span class="text-muted text-xs">nur Brief, kein Geld</span><div class="text-muted text-xs">${fmt.ago(r.last_price_at)}</div>`
+                : '<span class="text-muted">noch kein Kurs</span>' },
         { key: 'value', label: 'Wert', align: 'right', sortValue: r => r.value,
-          render: r => isNum(r.value) ? `${fmt.usd(r.value)}<div class="text-xs ${tone(r.upnl)}">${fmt.signedUsd(r.upnl)} ${r.final ? 'Ergebnis' : 'offen'}</div>` : '<span class="text-muted">—</span>' },
+          render: r => isNum(r.value) ? `${fmt.usd(r.value)}<div class="text-xs ${tone(r.upnl)}">${fmt.signedUsd(r.upnl)} ${r.final ? 'Ergebnis' : 'offen'}${r.bidMissing ? ' · nur Brief' : ''}</div>` : '<span class="text-muted">—</span>' },
         { key: 'nowcast_p', label: 'Nowcast', align: 'right', render: r => fmt.pct(r.nowcast_p) },
         { key: 'metar_phase', label: 'Phase', render: r => `${phaseBadge(r.metar_phase)} <span class="text-muted text-xs">${isNum(r.min_from_obs) ? r.min_from_obs + ' min' : ''}</span>` },
         { key: 'status', label: 'Stand', render: r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren')
@@ -704,6 +707,53 @@ async function tennisPage(gender, label) {
     title: `Tennis ${label}: Spiele und Signale`, rows: unresolved(signals), columns: signalColumns('tennis'), filters: decisionFilter, defaultSort: 'start',
     rowClass: r => started(r) ? 'opacity-50' : '',
     empty: ['target', `Keine Tennis-Spiele (${label})`, 'In den nächsten 36 Stunden gibt es keine passenden Einzel. Gestartete Spiele werden grau angezeigt.'],
+  });
+}
+
+// Strategie I (user 2026-12-18): Damen ITF, Favorit 0.75-0.85, Alter <= 25. Eigene Papiermodus-Seite — kein eigener
+// Order-/Redeem-Code: ps_signals + signals-resolve liefern schon den ganzen Lebenszyklus (Kauf -> Auflösung).
+// ps_trading_candidates markiert jeden Kauf hier zusätzlich zur späteren Live-Entscheidung (noch kein Order-Code).
+async function strategyIPage() {
+  const d = await api('api/strategy-i');
+  $('#strati-kpis').html = [
+    kpiCard({ label: 'Signale', icon: 'radar', value: fmt.num(d.signals), sub: `${fmt.num(d.pending)} gestartet, Ergebnis offen · ${fmt.num(d.upcoming)} noch nicht gestartet` }),
+    kpiCard({ label: 'Trefferquote', icon: 'crosshair', value: d.resolved ? fmt.pct(d.hit) : '—', sub: d.resolved ? `${fmt.num(d.wins)} von ${fmt.num(d.resolved)} entschieden` : 'noch nichts entschieden' }),
+    kpiCard({ label: 'Papier-Gewinn', icon: 'trending-up', value: fmt.signedUsd(d.pnl), valueClass: tone(d.pnl), sub: `${fmt.num(d.resolved)} entschieden · ${d.shares} Shares je Kauf · Ø Preis ${fmt.price(d.avgPrice)}`,
+      iconClass: isNum(d.pnl) && d.pnl < 0 ? 'bg-neg-soft text-neg' : 'bg-pos-soft text-pos' }),
+    kpiCard({ label: 'Trading-Kandidaten', icon: 'flag', value: fmt.num(d.candidates.filter(c => c.status === 'open').length), sub: 'markiert, noch nicht live', iconClass: 'bg-warn-soft text-warn' }),
+  ].join('');
+  $('#strati-chart-card').html = `<div class="card p-6">
+    <div class="flex items-center justify-between"><h2 class="font-semibold">Strategie I — Damen ITF, Favorit 0,75–0,85, Alter ≤ 25</h2>${badge('badge-warn', 'Papier-Modus')}</div>
+    <p class="text-xs text-muted mt-2">Gefunden 2026-12-18 in der vollen Spielhistorie (n=981, Trefferquote 82,5 % vs. Ø Preis 79,8 %, z=2,10 — Kontrollgruppe gleiches Preisband, Alter &gt; 25: z=0,47). Nach Belag: Sand am stärksten (n=319, z=2,32), Hart schwächer (n=449, z=0,95), Halle/Teppich zu wenig Fälle. Läuft seit heute im Scanner mit, um eine eigene Spur zu sammeln. Keine echte Order — erst wenn das hier sauber durchläuft, wird über Live-Trading entschieden.</p>
+    <div id="strati-pnl-chart" class="mt-4 h-64"></div></div>`;
+  renderChart('strati-pnl-chart', d.timeline.length ? () => ({
+    type: 'line',
+    data: { labels: d.timeline.map(x => fmt.dt(x.t)), datasets: [
+      { label: 'Papier-Gewinn', data: d.timeline.map(x => x.pnl), borderColor: cssVar('--chart-2'), tension: 0.2, pointRadius: d.timeline.length > 40 ? 0 : 2 }] },
+    options: { plugins: { legend: { display: false }, tooltip: { backgroundColor: cssVar('--bg-elevated'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'), callbacks: { label: c => fmt.signedUsd(c.parsed.y) } } } },
+  }) : null, ['line-chart', 'Noch nichts entschieden', 'Sobald die ersten Signale entschieden sind, erscheint hier der Verlauf.']);
+  dataTable('strati-candidates', {
+    title: 'Trading-Kandidaten', rows: d.candidates, defaultSort: 'marked_at', defaultDir: -1,
+    columns: [
+      { key: 'marked_at', label: 'Markiert', render: r => fmt.dt(r.marked_at), sortValue: r => r.marked_at },
+      { key: 'match', label: 'Spiel', wrap: true },
+      { key: 'pick', label: 'Tipp' },
+      { key: 'price', label: 'Preis', align: 'right', render: r => fmt.price(r.price) },
+      { key: 'status', label: 'Status', render: r => r.status === 'live' ? badge('badge-pos', 'live') : r.status === 'discarded' ? badge('badge-neutral', 'verworfen') : badge('badge-warn', 'offen') },
+    ],
+    empty: ['flag', 'Noch keine Kandidaten', 'Sobald tennis-scan unter Strategie I kauft, erscheint das Signal hier.'],
+  });
+  dataTable('strati-table', {
+    title: 'Kaufverlauf', rows: d.decided, defaultSort: 'start', defaultDir: -1,
+    columns: [
+      { key: 'start', label: 'Start (MEZ)', render: r => fmt.dt(r.start), sortValue: r => r.start },
+      { key: 'match', label: 'Spiel', wrap: true },
+      { key: 'pick', label: 'Tipp' },
+      { key: 'price', label: 'Einkaufspreis', align: 'right', render: r => fmt.price(r.price) },
+      { key: 'result', label: 'Ergebnis', render: r => r.result === 'win' ? badge('badge-pos', 'gewonnen') : r.result === 'loss' ? badge('badge-neg', 'verloren') : badge('badge-neutral', 'abgesagt') },
+      { key: 'pnl', label: 'Gewinn', align: 'right', render: r => `<span class="${tone(r.pnl)}">${fmt.signedUsd(r.pnl)}</span>` },
+    ],
+    empty: ['shopping-cart', 'Noch keine Käufe', 'Strategie I kauft nur, wenn Preis, Oberfläche-unabhängig, 0,75–0,85 beträgt und die Favoritin 25 oder jünger ist.'],
   });
 }
 

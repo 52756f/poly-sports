@@ -14,7 +14,7 @@ import { parseAcceptanceList, pickScale, singlesDraws, roundLabel, scoreText, pa
 import { signalStats } from '../lib/signal-stats.mjs';
 
 const S = Object.fromEntries(TENNIS_STRATEGIES.map(s => [s.key, s]));
-const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, surface: null, ...c });
+const ok = (key, c) => S[key].ok({ favRank: null, dogRank: null, level: null, localDow: null, surface: null, age: null, ...c });
 
 test('tennis: main tour is detected, Challenger / WTA 125 / ITF are not', () => {
   for (const t of ['US Open: Sinner vs Alcaraz', 'Rolex Paris Masters: A vs B', 'Swiss Indoors Basel: A vs B',
@@ -294,6 +294,17 @@ test('tennis H: ITF favourite 0.60–0.85 only on indoor hard ("Hart (Halle)")',
   assert.equal(ok('H', { tier: 'itf', ask: 0.70, surface: 'Hart' }), false, 'outdoor hard has no edge');
   assert.equal(ok('H', { tier: 'itf', ask: 0.70, surface: null }), false, 'no surface known → no H');
   assert.equal(ok('H', { tier: 'atp', ask: 0.70, surface: 'Hart (Halle)' }), false, 'Challenger / WTA 125 not');
+});
+
+test('tennis I: women\'s ITF favourite 0.75–0.85, age ≤ 25', () => {
+  assert.equal(ok('I', { tier: 'itf', level: 'W15', ask: 0.75, age: 25 }), true);
+  assert.equal(ok('I', { tier: 'itf', level: 'W75', ask: 0.85, age: 18 }), true);
+  assert.equal(ok('I', { tier: 'itf', level: 'W15', ask: 0.86, age: 20 }), false, 'upper limit 0.85');
+  assert.equal(ok('I', { tier: 'itf', level: 'W15', ask: 0.74, age: 20 }), false, 'lower limit 0.75');
+  assert.equal(ok('I', { tier: 'itf', level: 'W15', ask: 0.80, age: 26 }), false, 'age 26 is over the cut');
+  assert.equal(ok('I', { tier: 'itf', level: 'W15', ask: 0.80, age: null }), false, 'no birth year known → no I');
+  assert.equal(ok('I', { tier: 'itf', level: 'M15', ask: 0.80, age: 20 }), false, 'men not (level starts with M)');
+  assert.equal(ok('I', { tier: 'atp', level: null, ask: 0.80, age: 20 }), false, 'Challenger / WTA 125 not (no ITF level)');
 });
 
 test('tennis: retired strategies (B, E) have no own row in Herren/Damen, but still count in "Alle Kaufsignale"', () => {
