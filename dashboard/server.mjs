@@ -320,7 +320,7 @@ const api = {
   // project memory), plus ps_trading_candidates, which tennis-scan marks on every BUY under this strategy.
   'GET /api/strategy-i': async () => {
     const SH = 5;
-    const all = await db`SELECT id, match, pick, tier, pm_price, result, start_time FROM ps_signals
+    const all = await db`SELECT id, match, pick, tier, pm_price, result, start_time, strategy FROM ps_signals
       WHERE sport = 'tennis' AND dry_run AND decision = 'BUY'`;
     const rows = all.filter(r => strategyKeys(r.strategy).includes('I'));
     const pnlOf = r => { const p = N(r.pm_price); return r.result === 'win' ? SH * (1 - p) : r.result === 'loss' ? -SH * p : SH * (0.5 - p); };
