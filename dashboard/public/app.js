@@ -739,7 +739,7 @@ async function strategyIPage() {
       { key: 'match', label: 'Spiel', wrap: true },
       { key: 'pick', label: 'Tipp' },
       { key: 'price', label: 'Preis', align: 'right', render: r => fmt.price(r.price) },
-      { key: 'status', label: 'Status', render: r => r.status === 'live' ? badge('badge-pos', 'live') : r.status === 'discarded' ? badge('badge-neutral', 'verworfen') : badge('badge-warn', 'offen') },
+      { key: 'status', label: 'Status', render: r => r.status === 'live' ? badge('badge-pos', 'live') : r.status === 'discarded' ? badge('badge-neutral', 'verworfen') : r.status === 'expired' ? badge('badge-neutral', 'Spiel vorbei') : badge('badge-warn', 'offen') },
     ],
     empty: ['flag', 'Noch keine Kandidaten', 'Sobald tennis-scan unter Strategie I kauft, erscheint das Signal hier.'],
   });

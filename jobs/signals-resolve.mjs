@@ -33,6 +33,9 @@ export async function run({ log = console.log } = {}) {
     const won = r.sport === 'football' ? winner === 'Yes' : winner === r.pick;
     const result = !winner ? 'void' : won ? 'win' : 'loss';
     await sql`UPDATE ps_signals SET result = ${result}, winner = ${winner}, resolved_at = now() WHERE id = ${r.id}`;
+    // A finished match can never become a live order — close out any trading candidate still open for it
+    // (user 2026-12-19: wenn das Spiel vorbei ist kann es kein Trading Kandidat sein).
+    await sql`UPDATE ps_trading_candidates SET status = 'expired' WHERE status = 'open' AND sport = ${r.sport} AND condition_id = ${r.condition_id}`;
     n[result]++;
   }
   if (n.err) log(`${n.err} market(s) not readable (will retry)`);
