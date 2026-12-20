@@ -545,6 +545,15 @@ const api = {
       const like = `%${q.replace(/[%_\\]/g, m => '\\' + m)}%`;
       rows = await db`SELECT ${cols} FROM ps_tennis_players p LEFT JOIN ps_tennis_player_info i USING (player_key)
         WHERE p.name ILIKE ${like} OR p.player_key LIKE ${`%${nameKey(q)}%`} ORDER BY p.last_match DESC NULLS LAST LIMIT 100`;
+      // Steckbrief-only players (Land getippt, aber noch kein geloggtes Match) haben keine ps_tennis_players-Zeile
+      // und werden von der Suche oben nie gefunden; hier separat nachsuchen, wie im Default-Zweig unten.
+      if (rows.length < 100) {
+        const known = [...new Set(rows.map(r => r.player_key)), ''];
+        const extra = await db`SELECT player_key, name, country FROM ps_tennis_player_info
+          WHERE NOT (player_key = ANY(${known})) AND (name ILIKE ${like} OR player_key LIKE ${`%${nameKey(q)}%`})
+          ORDER BY name LIMIT ${100 - rows.length}`;
+        rows.push(...extra.map(r => ({ player_key: r.player_key, name: r.name, matches: 0, wins: 0, losses: 0, voids: 0, country: r.country, has_info: true })));
+      }
     } else {
       // Default: the players of upcoming tennis matches in our scans (what one wants to look up before a decision).
       const sigs = await db`SELECT player_a, player_b FROM ps_signals WHERE sport = 'tennis' AND result IS NULL AND start_time > now() - interval '6 hours'`;
@@ -559,7 +568,12 @@ const api = {
           const [r] = await db`SELECT ${cols} FROM ps_tennis_players p LEFT JOIN ps_tennis_player_info i USING (player_key) WHERE p.player_key = ${full}`;
           if (r) { rows.push(r); known.add(full); continue; }
         }
-        if (!full) rows.push({ player_key: k, name: names.get(k), matches: 0, wins: 0, losses: 0, voids: 0 });
+        if (!full) {
+          // No match history yet (job tennis-players never saw this player) — the Steckbrief can still exist on its own
+          // (hand-kept, not tied to having played a logged match), so look it up here too; otherwise the flag/icon never show.
+          const [info] = await db`SELECT country FROM ps_tennis_player_info WHERE player_key = ${k}`;
+          rows.push({ player_key: k, name: names.get(k), matches: 0, wins: 0, losses: 0, voids: 0, country: info?.country ?? null, has_info: !!info });
+        }
       }
     }
     const [{ n, upd }] = await db`SELECT count(*)::int AS n, max(updated_at) AS upd FROM ps_tennis_players`;
