@@ -321,6 +321,16 @@ test('tennis: retired strategies (B, E) have no own row in Herren/Damen, but sti
   assert.equal(out.stats.find(s => s.label === 'Alle Kaufsignale').signals, 3);
 });
 
+test('tennis: strategy I (women-only) has no own row in the Herren report, keeps it in Damen', () => {
+  const row = (id, strategy) => ({ id, strategy, result: null, tier: 'itf', pm_price: '0.80', match: 'W15 Monastir: A vs B',
+    pick: 'A', favourite: 'A', rank_a: null, rank_b: null, spread: '0.01', start_time: new Date('2026-12-22'),
+    decided_at: null, first_seen: new Date('2026-12-22'), resolved_at: null, itf_round: null, itf_rounds_total: null });
+  const rows = [row(1, 'I')];
+  assert.equal(signalStats(rows, 'tennis', 'atp').stats.some(s => s.label === S.I.label), false);
+  assert.equal(signalStats(rows, 'tennis', 'wta').stats.some(s => s.label === S.I.label), true);
+  assert.equal(signalStats(rows, 'tennis').stats.some(s => s.label === S.I.label), true, 'ungefiltertes "alle" bleibt unverändert');
+});
+
 test('tennis: tournament place and local weekday', () => {
   assert.equal(placeOf('M15 Monastir'), 'Monastir');
   assert.equal(placeOf('W35 Heraklion'), 'Heraklion');
