@@ -958,6 +958,7 @@ const COUNTRY_ISO = {
   Netherlands: 'NL', Niederlande: 'NL', Georgia: 'GE', Georgien: 'GE', Portugal: 'PT', Philippines: 'PH', Philippinen: 'PH',
   Taiwan: 'TW', India: 'IN', Indien: 'IN', Morocco: 'MA', Marokko: 'MA', 'South Korea': 'KR', Südkorea: 'KR', Sweden: 'SE', Schweden: 'SE',
   Egypt: 'EG', Ägypten: 'EG', Chile: 'CL', Malta: 'MT', Andorra: 'AD', Denmark: 'DK', Dänemark: 'DK', 'Kingdom of Denmark': 'DK',
+  Algeria: 'DZ', Algerien: 'DZ',
   Lithuania: 'LT', Litauen: 'LT', 'North Macedonia': 'MK', Nordmazedonien: 'MK', Estonia: 'EE', Estland: 'EE',
   'Chinese Taipei': 'TW', 'Hong Kong': 'HK', Hongkong: 'HK', Cyprus: 'CY', Zypern: 'CY', Finland: 'FI', Finnland: 'FI', Norway: 'NO', Norwegen: 'NO',
   'Bosnia and Herzegovina': 'BA', 'Bosnien und Herzegowina': 'BA', Bosnien: 'BA', Burundi: 'BI', Ecuador: 'EC', Kenya: 'KE', Kenia: 'KE',
@@ -969,6 +970,7 @@ const COUNTRY_ISO = {
   Paraguay: 'PY', Peru: 'PE', Qatar: 'QA', Katar: 'QA', Singapore: 'SG', Singapur: 'SG', 'South Africa': 'ZA', Südafrika: 'ZA',
   'The Bahamas': 'BS', Bahamas: 'BS', Tunisia: 'TN', Tunesien: 'TN', Uruguay: 'UY', Uzbekistan: 'UZ', Usbekistan: 'UZ',
   Venezuela: 'VE', Zimbabwe: 'ZW', Simbabwe: 'ZW',
+  'Saudi Arabia': 'SA', 'Saudi-Arabien': 'SA', Azerbaijan: 'AZ', Aserbaidschan: 'AZ',
 };
 const countryFlag = country => {
   const iso = COUNTRY_ISO[country];
